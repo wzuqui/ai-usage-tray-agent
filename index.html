@@ -171,6 +171,7 @@
               <button data-stab="envio">Envio</button>
               <button data-stab="codex">Codex</button>
               <button data-stab="claude">Claude</button>
+              <button data-stab="gemini">Gemini</button>
               <button data-stab="barra">Barra de tarefas</button>
               <button data-stab="widget">Widget</button>
               <button data-stab="servidor">Servidor</button>
@@ -184,6 +185,9 @@
               <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
                 <linearGradient id="codexg" x1="22" y1="6" x2="80" y2="98" gradientUnits="userSpaceOnUse">
                   <stop offset="0" stop-color="#a48cf2"/><stop offset=".55" stop-color="#5b62ec"/><stop offset="1" stop-color="#3a3fe6"/>
+                </linearGradient>
+                <linearGradient id="geminig" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#4b90ff"/><stop offset=".55" stop-color="#9b72cb"/><stop offset="1" stop-color="#d96570"/>
                 </linearGradient>
               </defs></svg>
               <!-- Geral -->
@@ -407,6 +411,83 @@
                 </div>
               </div>
 
+              <!-- Gemini -->
+              <div class="stab stab-gemini" data-spanel="gemini">
+                <div class="provider-card">
+                  <div class="provider-head">
+                    <span class="provider-logo">
+                      <svg class="pico" width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="url(#geminig)" d="M12 2C12.7 7.6 16.4 11.3 22 12C16.4 12.7 12.7 16.4 12 22C11.3 16.4 7.6 12.7 2 12C7.6 11.3 11.3 7.6 12 2Z"/></svg>
+                    </span>
+                    <div class="provider-title">
+                      <div class="provider-name">Gemini</div>
+                      <div class="provider-sub">Ativa a coleta de uso deste provedor.</div>
+                    </div>
+                    <label class="switch" title="Habilitar Gemini">
+                      <input type="checkbox" id="set-geminiHab">
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="provider-body" id="set-geminiBody">
+                  <div class="field">
+                    <div class="auth-status" id="set-geminiCliStatus">Verificando Antigravity CLI…</div>
+                  </div>
+                  <div class="field">
+                    <label for="set-geminiGrupo">Cota acompanhada</label>
+                    <select id="set-geminiGrupo">
+                      <option value="gemini">Modelos Gemini</option>
+                      <option value="terceiros">Claude e GPT (no Antigravity)</option>
+                      <option value="maior">Maior uso entre as duas</option>
+                    </select>
+                    <div class="desc">A assinatura Google AI separa a cota de modelos Gemini e a de modelos de terceiros (Claude e GPT) usados no Antigravity.</div>
+                  </div>
+                  <div class="provider-card">
+                    <div class="provider-head">
+                      <div class="provider-title">
+                        <div class="provider-name">Reabrir a sessão automaticamente</div>
+                        <div class="provider-sub">Envia um “Oi” para abrir a janela de 5h sozinho. Precisa do Antigravity CLI instalado e logado.</div>
+                      </div>
+                      <label class="switch" title="Reabrir a sessão automaticamente">
+                        <input type="checkbox" id="set-geminiSessaoAuto">
+                        <span class="switch-track"></span>
+                      </label>
+                    </div>
+                    <div class="provider-body anima-altura" id="set-geminiSessaoAutoBody">
+                      <div class="field">
+                        <label id="set-geminiSessaoAutoModoLabel">Quando reabrir</label>
+                        <div class="segmented" id="set-geminiSessaoAutoModo" role="radiogroup" aria-labelledby="set-geminiSessaoAutoModoLabel">
+                          <label class="seg-option">
+                            <input type="radio" name="geminiSessaoAutoModo" value="automatico">
+                            <span class="seg-btn">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v5h-5"/></svg>
+                              <span>Assim que expira</span>
+                            </span>
+                          </label>
+                          <label class="seg-option">
+                            <input type="radio" name="geminiSessaoAutoModo" value="agendado">
+                            <span class="seg-btn">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+                              <span>Em horários fixos</span>
+                            </span>
+                          </label>
+                        </div>
+                        <div class="desc" id="set-geminiSessaoAutoModoDesc"></div>
+                      </div>
+                      <div class="field anima-altura" id="set-geminiSessaoAutoHorariosField" hidden>
+                        <label for="set-geminiSessaoAutoHora">Horários <span class="req">(hora local, todos os dias)</span></label>
+                        <div class="inline">
+                          <input type="time" id="set-geminiSessaoAutoHora" step="60">
+                          <button type="button" class="btn" id="set-geminiSessaoAutoAdd">Adicionar</button>
+                        </div>
+                        <div class="horarios" id="set-geminiSessaoAutoLista"></div>
+                        <div class="field-warn anima-altura" id="set-geminiSessaoAutoWarn" hidden>Adicione ao menos um horário: sem horários, nada é reaberto.</div>
+                      </div>
+                      <div id="set-geminiSessaoAutoStatus" class="auth-status anima-altura" hidden></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <!-- Barra de tarefas -->
               <div class="stab" data-spanel="barra">
                 <div class="pv-layout">
@@ -456,6 +537,18 @@
                         <span class="switch"><input type="checkbox" id="set-claudeTaskbar"><span class="switch-track"></span></span>
                       </label>
                       <div class="prov-contas anima-altura" id="set-barraClaudeContas" hidden></div>
+                    </div>
+                    <div class="prov-card" id="set-barraGeminiCard">
+                      <label class="prov-toggle">
+                        <span class="provider-logo">
+                          <svg class="pico" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path fill="url(#geminig)" d="M12 2C12.7 7.6 16.4 11.3 22 12C16.4 12.7 12.7 16.4 12 22C11.3 16.4 7.6 12.7 2 12C7.6 11.3 11.3 7.6 12 2Z"/></svg>
+                        </span>
+                        <span class="prov-toggle-text">
+                          <span class="prov-toggle-name">Gemini</span>
+                          <span class="prov-toggle-note" id="barra-gemini-note" hidden></span>
+                        </span>
+                        <span class="switch"><input type="checkbox" id="set-geminiTaskbar"><span class="switch-track"></span></span>
+                      </label>
                     </div>
                   </div>
                 </div>
@@ -553,6 +646,18 @@
                       <span class="switch"><input type="checkbox" id="set-wdgCodex"><span class="switch-track"></span></span>
                     </label>
                     <div class="prov-contas anima-altura" id="set-wdgCodexContas" hidden></div>
+                  </div>
+                  <div class="prov-card" id="set-wdgGeminiCard">
+                    <label class="prov-toggle">
+                      <span class="provider-logo">
+                        <svg class="pico" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path fill="url(#geminig)" d="M12 2C12.7 7.6 16.4 11.3 22 12C16.4 12.7 12.7 16.4 12 22C11.3 16.4 7.6 12.7 2 12C7.6 11.3 11.3 7.6 12 2Z"/></svg>
+                      </span>
+                      <span class="prov-toggle-text">
+                        <span class="prov-toggle-name">Gemini</span>
+                        <span class="prov-toggle-note" id="wdg-gemini-note" hidden></span>
+                      </span>
+                      <span class="switch"><input type="checkbox" id="set-wdgGemini"><span class="switch-track"></span></span>
+                    </label>
                   </div>
                 </div>
 

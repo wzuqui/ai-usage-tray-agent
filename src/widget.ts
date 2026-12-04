@@ -12,8 +12,7 @@ import {
   escapeHtml,
   fmtRemaining,
   fmtResetClock,
-  ICON_CLAUDE,
-  iconCodex,
+  iconProvider,
   pctText,
   SEM_LIMITES,
   TEXTO_SEM_LIMITES,
@@ -34,7 +33,7 @@ const WIDGET_WIDTH = 320;
 /// Uma conta (ou o card do provedor sem conta), na ordem da tela "Uso atual".
 interface ContaWidget {
   chave: string;
-  provedor: "claude" | "codex";
+  provedor: "claude" | "codex" | "gemini";
   rotulo: string | null;
   principal: boolean;
   habilitado: boolean;
@@ -107,7 +106,7 @@ function renderProvider(
   alterna?: AlternaConta,
 ): string | null {
   if (!mostra || !prov.habilitado) return null;
-  const icon = label === "Codex" ? iconCodex() : ICON_CLAUDE;
+  const icon = iconProvider(label);
   const head = `<div class="wprov-head">${icon}<span class="wprov-name">${label}</span></div>`;
 
   const m = prov.metric;
@@ -139,7 +138,7 @@ function renderProvider(
   </div>${linhaConta(alterna)}`;
 }
 
-const NOMES: Record<ContaWidget["provedor"], string> = { claude: "Claude", codex: "Codex" };
+const NOMES: Record<ContaWidget["provedor"], string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
 
 /// Modo "mínimo" com várias contas: uma linha por conta visível, agrupadas pela
 /// conta, e não pelo provedor. Primeiro as principais de cada provedor, sob o

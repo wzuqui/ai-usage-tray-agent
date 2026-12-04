@@ -1,6 +1,6 @@
 # ai-usage-tray-agent
 
-Aplicativo desktop cross-platform para Windows e Linux que roda no tray, coleta uso real de Codex e Claude e envia métricas para Grafana Loki.
+Aplicativo desktop cross-platform para Windows e Linux que roda no tray, coleta uso real de Codex, Claude e Gemini e envia métricas para Grafana Loki.
 
 O projeto foi feito com:
 
@@ -12,7 +12,7 @@ O projeto foi feito com:
 
 - Inicia no tray sem abrir janela principal para o usuário
 - Tem uma janela nativa (webview) com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Configurações** e **Sobre** (versão, atualização e novidades)
-- Coleta uso do Codex e do Claude em intervalo configurável
+- Coleta uso do Codex, do Claude e do Gemini (via Antigravity CLI `agy`) em intervalo configurável
 - Aceita **até duas contas por provedor** (ex.: trabalho e pessoal), cada uma com
   seu apelido
 - Envia logs estruturados JSON para Loki
@@ -30,6 +30,7 @@ Funcional, com:
 
 - Coleta real do Codex com login pelo navegador (OAuth)
 - Coleta real do Claude com login pelo navegador (captura a sessão da claude.ai)
+- Coleta real do Gemini (Google AI Pro/Ultra) via Antigravity CLI (`agy usage --json`)
 - Envio para Loki sem `tenant` e sem `basic auth`
 - Janela do app com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**,
   **Configurações** (com abas e **auto-save**) e **Sobre** (versão, atualização e novidades)
@@ -323,6 +324,12 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
   provedor está desativado ou sem credenciais, mas o interruptor segue operável. Com
   duas contas no provedor, o cartão dele lista as contas para escolher **qual é
   enviada** (padrão: a principal).
+- **Gemini**: `habilitado` (desligado por padrão), status de detecção do Antigravity CLI
+  (`agy`), **Cota acompanhada** (`Modelos Gemini`, `Claude e GPT (no Antigravity)` ou
+  `Maior uso entre as duas`) e **Reabertura automática da sessão** (`Assim que expira` ou
+  `Em horários fixos`, via `agy -p "Oi"` com esforço baixo e sem slash commands). Os
+  ajustes do Gemini — incluindo o `caminhoCli` opcional para instalações fora do PATH —
+  ficam em `contas.json` para manter `config.json` compatível com versões anteriores.
 - **Codex** e **Claude**: `habilitado` (interruptor de destaque com o logo) e a **lista
   de contas**, com até duas por provedor. Cada conta tem apelido (até 20 caracteres),
   status e os botões **Tornar principal**, **Reconectar** e **Remover** (este pede um
@@ -349,7 +356,7 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
   **uma conta por provedor**: com duas, o cartão do provedor lista as contas para
   escolher qual (padrão: a principal).
 - **Widget**: exibe o widget da área de trabalho — aparece quando ao menos um
-  provedor está marcado (`mostraClaude`/`mostraCodex`) — e configura o que ele
+  provedor está marcado (`mostraClaude`/`mostraCodex` ou Gemini) — e configura o que ele
   mostra: `sempreNaFrente`, `modo` (Completo, Mínimo ou Anel duplo, escolhido por
   miniaturas), `janelas`, `formatoReset` (tempo restante, hora/data exata ou
   nenhum), imagem/gif de `fundo` (com seletor de arquivo) e `opacidade` do painel.
@@ -626,7 +633,7 @@ compacto por provedor (Claude/Codex). Os dados vêm do comando `get_widget_state
 Configurações (ou por `widget.habilitado` no `config.json`) e aplicado em ~1s,
 sem reiniciar.
 
-- **Conteúdo**: `mostraClaude`/`mostraCodex` escolhem quais provedores aparecem
+- **Conteúdo**: `mostraClaude`/`mostraCodex` (e a opção do Gemini em `contas.json`) escolhem quais provedores aparecem
   (além de o provedor estar `habilitado`) e, com duas contas no provedor, um
   interruptor por conta na aba Widget escolhe quais delas aparecem; `janelas` e
   `formatoReset` funcionam igual aos da barra (sessão/semanal e tempo restante vs.
@@ -814,6 +821,19 @@ Codex:
   descarta os ajustes da abertura automática, que ela não conhece: o recurso volta
   desligado, que é o padrão seguro
 
+Gemini:
+
+- A coleta e a reabertura automática usam a sessão ativa do **Antigravity CLI (`agy`)**
+  instalado na máquina (1 conta, sem login OAuth paralelo no navegador)
+- Os ajustes do provedor (incluindo `caminhoCli` opcional e `sessaoAuto`) ficam em
+  `contas.json`; se uma versão anterior do app regravar o `contas.json`, o Gemini volta
+  desligado (padrão seguro)
+- Ao trocar a **Cota acompanhada**, o histórico local de 5h é limpo; o Gemini não é
+  enviado ao Loki
+- A **reabertura automática** usa o modelo padrão do `agy` (sem fixar modelo no código) e
+  registra o disparo no histórico de conversas do CLI; se um disparo concluir sem abrir a
+  janela de 5h (ex.: modelo padrão de outra cota), novas tentativas são pausadas com aviso
+
 ## Estrutura do projeto
 
 ```text
@@ -863,6 +883,7 @@ src-tauri/
                        # copia do login usada pela sessao automatica
     sessao_auto_codex.rs # abertura automatica da janela de 5h do Codex (por conta, via Codex CLI)
     claude_auth.rs     # login do Claude pelo navegador (captura o sessionKey do webview) e org
+    gemini_usage.rs    # coleta da cota do Gemini via Antigravity CLI (`agy usage --json`)
     http_server.rs     # servidor HTTP opcional: serve os dashboards no navegador com PIN (somente leitura)
     taskbar_widget.rs  # widget da barra de tarefas (somente Windows)
   tauri.conf.json

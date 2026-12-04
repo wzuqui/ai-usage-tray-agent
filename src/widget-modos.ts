@@ -9,8 +9,7 @@ import {
   escapeHtml,
   fmtRemaining,
   fmtResetClock,
-  ICON_CLAUDE,
-  iconCodex,
+  iconProvider,
   pctText,
   SEM_LIMITES,
   TEXTO_SEM_LIMITES,
@@ -98,7 +97,7 @@ export function renderProviderMinimo(
   if (!mostra || !prov.habilitado) return null;
   // Só o ícone, sem o nome do provedor: o ícone já o identifica (como no anel duplo),
   // e a linha fica mais curta.
-  const head = label === "Codex" ? iconCodex() : ICON_CLAUDE;
+  const head = iconProvider(label);
   const m = prov.metric;
   if (!m) return `<div class="wprov wprov-min">${head}<span class="wprov-note">Coletando…</span></div>`;
   if (m.status === SEM_LIMITES) return `<div class="wprov wprov-min">${head}<span class="wprov-note">${TEXTO_SEM_LIMITES}</span></div>`;
@@ -142,7 +141,7 @@ export function renderProviderAnelDuplo(
   if (!mostra || !prov.habilitado) return null;
   // Sem o nome do provedor: o ícone (spark do Claude / logo do Codex) já o
   // identifica, então a legenda fica só com os anéis e as porcentagens.
-  const icon = label === "Codex" ? iconCodex() : ICON_CLAUDE;
+  const icon = iconProvider(label);
   const m = prov.metric;
   const semLimites = m?.status === SEM_LIMITES;
   if (!m || semLimites || m.status === "erro" || m.erro) {

@@ -594,11 +594,13 @@ select {
    corpo usa a largura cheia da aba, como as demais abas. */
 .stab-codex > .provider-body,
 .stab-claude > .provider-body,
+.stab-gemini > .provider-body,
 .stab-servidor > .provider-body { padding: 0; }
 /* Editor de horários da reabertura automática (aba Claude): campo de hora + um
    chip removível por horário salvo. O campo não estica na .inline (a hora ocupa
    pouco espaço e o botão "Adicionar" fica ao lado). */
-#set-claudeSessaoAutoHora { flex: none; width: auto; min-width: 130px; }
+#set-claudeSessaoAutoHora,
+#set-geminiSessaoAutoHora { flex: none; width: auto; min-width: 130px; }
 .horarios { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .horarios:empty { display: none; }
 .horario { display: inline-flex; align-items: center; gap: 7px; padding: 5px 6px 5px 11px; border: 1px solid #3a3833;
