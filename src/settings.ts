@@ -28,6 +28,7 @@ interface GeminiConfig {
   habilitado: boolean;
   mostraNaTaskbarWindows: boolean;
   mostraNoWidget: boolean;
+  enviarLoki: boolean;
   grupo: string;
   caminhoCli: string;
   sessaoAuto: SessaoAutoConfig;
@@ -260,6 +261,7 @@ function collect(): SaveSettings {
     habilitado: $<HTMLInputElement>("set-geminiHab").checked,
     mostraNaTaskbarWindows: $<HTMLInputElement>("set-geminiTaskbar").checked,
     mostraNoWidget: $<HTMLInputElement>("set-wdgGemini").checked,
+    enviarLoki: $<HTMLInputElement>("set-geminiEnviar").checked,
     grupo: normGeminiGrupo($<HTMLSelectElement>("set-geminiGrupo").value),
     // O caminho do CLI só é editado à mão no contas.json; o backend preserva o do disco.
     caminhoCli: "",
@@ -391,6 +393,7 @@ function setSaved(): void {
 interface EnvioToggles {
   claude: { enviar: boolean };
   codex: { enviar: boolean };
+  gemini?: { enviar: boolean };
 }
 
 /// Reflete nos checkboxes "Enviar ao Loki" o estado atual de envio por provedor.
@@ -399,6 +402,7 @@ async function loadEnvioToggles(): Promise<void> {
     const st = await invoke<EnvioToggles>("get_envio_state");
     $<HTMLInputElement>("set-codexEnviar").checked = !!st.codex?.enviar;
     $<HTMLInputElement>("set-claudeEnviar").checked = !!st.claude?.enviar;
+    $<HTMLInputElement>("set-geminiEnviar").checked = !!st.gemini?.enviar;
     syncCartoes();
   } catch {
     // transitório; mantém o estado atual dos checkboxes
@@ -406,7 +410,7 @@ async function loadEnvioToggles(): Promise<void> {
 }
 
 /// Persiste o envio de um provedor direto via set_envio_provider.
-async function setEnvioProvider(ferramenta: "codex" | "claude", enviar: boolean): Promise<void> {
+async function setEnvioProvider(ferramenta: "codex" | "claude" | "gemini", enviar: boolean): Promise<void> {
   try {
     await invoke("set_envio_provider", { ferramenta, enviar });
     setSaved();
@@ -664,8 +668,7 @@ function renderWidgetContas(p: ProvedorConta): void {
 function syncCartoes(): void {
   for (const nome of ["Claude", "Codex", "Gemini"]) {
     const n = nome.toLowerCase();
-    const cartoes: [string, string][] = [["wdg", `set-wdg${nome}`], ["barra", `set-${n}Taskbar`]];
-    if (nome !== "Gemini") cartoes.push(["envio", `set-${n}Enviar`]);
+    const cartoes: [string, string][] = [["wdg", `set-wdg${nome}`], ["barra", `set-${n}Taskbar`], ["envio", `set-${n}Enviar`]];
     for (const [aba, idSwitch] of cartoes) {
       $(`set-${aba}${nome}Card`).classList.toggle("off", !$<HTMLInputElement>(idSwitch).checked);
     }
@@ -1215,12 +1218,13 @@ function syncProviderNotes(): void {
   const claudeCfg = temContaAtiva("claude");
   const geminiOn = $<HTMLInputElement>("set-geminiHab").checked;
   const geminiNote = !geminiOn
-    ? "Provedor desabilitado"
+    ? "Provedor desativado"
     : !geminiCliInstalled
       ? "CLI agy não encontrado"
       : "";
   setNotes(["envio-codex-note"], providerNote(codexOn, codexCfg));
   setNotes(["envio-claude-note"], providerNote(claudeOn, claudeCfg));
+  setNotes(["envio-gemini-note"], geminiNote);
   setNotes(["barra-codex-note", "wdg-codex-note"], providerNote(codexOn, codexCfg));
   setNotes(["barra-claude-note", "wdg-claude-note"], providerNote(claudeOn, claudeCfg));
   setNotes(["barra-gemini-note", "wdg-gemini-note"], geminiNote);
@@ -1278,6 +1282,7 @@ export function initSettings(): void {
     "set-geminiTaskbar",
     "set-claudeEnviar",
     "set-codexEnviar",
+    "set-geminiEnviar",
   ]) {
     $(id).addEventListener("change", syncCartoes);
   }
@@ -1343,7 +1348,7 @@ export function initSettings(): void {
   // "Enviar ao Loki" por provedor: persistido via set_envio_provider, à parte do
   // auto-save (stopPropagation evita o save_settings geral, que apenas preservaria
   // o bloco `envio` de qualquer forma).
-  const wireEnvio = (id: string, ferramenta: "codex" | "claude"): void => {
+  const wireEnvio = (id: string, ferramenta: "codex" | "claude" | "gemini"): void => {
     $(id).addEventListener("change", (e) => {
       e.stopPropagation();
       void setEnvioProvider(ferramenta, $<HTMLInputElement>(id).checked);
@@ -1351,6 +1356,7 @@ export function initSettings(): void {
   };
   wireEnvio("set-codexEnviar", "codex");
   wireEnvio("set-claudeEnviar", "claude");
+  wireEnvio("set-geminiEnviar", "gemini");
 
   // Auto-save: qualquer alteração nos controles (toggle, select, slider, ou ao
   // sair de um campo de texto) persiste sozinha. O evento "change" borbulha, então
