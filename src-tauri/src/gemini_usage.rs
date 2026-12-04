@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn parse_grupo_gemini_padrao() {
-        let metric = parse_usage_json(SAMPLE_JSON, "caio", "gemini").unwrap();
+        let metric = parse_usage_json(SAMPLE_JSON, "teste", "gemini").unwrap();
         assert_eq!(metric.ferramenta, "gemini");
         assert_eq!(metric.status, "ok");
         assert_eq!(metric.uso_percentual, Some(11.4));
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn parse_grupo_terceiros_ignora_reset_epoch() {
-        let metric = parse_usage_json(SAMPLE_JSON, "caio", "terceiros").unwrap();
+        let metric = parse_usage_json(SAMPLE_JSON, "teste", "terceiros").unwrap();
         assert_eq!(metric.uso_percentual, Some(50.0));
         assert_eq!(metric.reset_em.as_deref(), Some("2026-12-04T19:00:00Z"));
         assert_eq!(metric.uso_percentual_7d, Some(0.0));
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn parse_grupo_maior_escolhe_maior_consumo_por_janela() {
-        let metric = parse_usage_json(SAMPLE_JSON, "caio", "maior").unwrap();
+        let metric = parse_usage_json(SAMPLE_JSON, "teste", "maior").unwrap();
         // 5h: 50% (3p) > 11.4% (gemini)
         assert_eq!(metric.uso_percentual, Some(50.0));
         assert_eq!(metric.reset_em.as_deref(), Some("2026-12-04T19:00:00Z"));
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn parse_sem_grupos_retorna_sem_limites() {
         let raw = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}"#;
-        let metric = parse_usage_json(raw, "caio", "gemini").unwrap();
+        let metric = parse_usage_json(raw, "teste", "gemini").unwrap();
         assert_eq!(metric.status, STATUS_SEM_LIMITES);
         assert!(metric.uso_percentual.is_none());
         assert!(metric.uso_percentual_7d.is_none());
@@ -641,7 +641,7 @@ mod tests {
     #[test]
     fn parse_status_erro_retorna_err() {
         let raw = r#"{"status":"ERROR","command":null}"#;
-        assert!(parse_usage_json(raw, "caio", "gemini").is_err());
+        assert!(parse_usage_json(raw, "teste", "gemini").is_err());
     }
 
     #[test]
@@ -663,15 +663,15 @@ mod tests {
                 }
             }
         }"#;
-        assert!(parse_usage_json(so_gemini, "caio", "terceiros").is_err());
+        assert!(parse_usage_json(so_gemini, "teste", "terceiros").is_err());
     }
 
     #[test]
     fn parse_json_sem_groups_retorna_erro() {
-        assert!(parse_usage_json("{}", "caio", "gemini").is_err());
+        assert!(parse_usage_json("{}", "teste", "gemini").is_err());
         assert!(parse_usage_json(
             r#"{"status":"SUCCESS","command":{"data":{}}}"#,
-            "caio",
+            "teste",
             "gemini"
         )
         .is_err());
