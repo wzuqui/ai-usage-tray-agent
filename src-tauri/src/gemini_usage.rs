@@ -50,7 +50,11 @@ fn caminhos_padrao_cli() -> Vec<PathBuf> {
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let base = PathBuf::from(&local_app_data);
             candidatos.push(base.join("agy").join("bin").join("agy.exe"));
-            candidatos.push(base.join("Programs").join("antigravity-cli").join("agy.exe"));
+            candidatos.push(
+                base.join("Programs")
+                    .join("antigravity-cli")
+                    .join("agy.exe"),
+            );
             candidatos.push(base.join("antigravity-cli").join("agy.exe"));
         }
         if let Ok(user_profile) = std::env::var("USERPROFILE") {
@@ -456,9 +460,13 @@ pub(crate) fn parse_usage_json(
             (s, w)
         }
         GRUPO_TERCEIROS => {
-            let group = groups.iter().find(|g| is_third_party_group(g)).ok_or_else(|| {
-                "Grupo 'Modelos Claude e GPT' não disponível na resposta do `agy usage`.".to_string()
-            })?;
+            let group = groups
+                .iter()
+                .find(|g| is_third_party_group(g))
+                .ok_or_else(|| {
+                    "Grupo 'Modelos Claude e GPT' não disponível na resposta do `agy usage`."
+                        .to_string()
+                })?;
             extract_from_group(group)
         }
         _ => {
@@ -661,6 +669,11 @@ mod tests {
     #[test]
     fn parse_json_sem_groups_retorna_erro() {
         assert!(parse_usage_json("{}", "caio", "gemini").is_err());
-        assert!(parse_usage_json(r#"{"status":"SUCCESS","command":{"data":{}}}"#, "caio", "gemini").is_err());
+        assert!(parse_usage_json(
+            r#"{"status":"SUCCESS","command":{"data":{}}}"#,
+            "caio",
+            "gemini"
+        )
+        .is_err());
     }
 }

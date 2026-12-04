@@ -1812,18 +1812,18 @@ fn apply_widget<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
     let ativo = widget_habilitado(config, &prefs);
     let app = app.clone();
     let config = config.clone();
-    let _ = app.clone().run_on_main_thread(move || {
-        match (ativo, app.get_webview_window("widget")) {
-            (true, Some(window)) => {
-                let _ = window.set_always_on_top(config.widget.sempre_na_frente);
-            }
-            (true, None) => show_widget_window(&app, &config),
-            (false, Some(window)) => {
-                let _ = window.destroy();
-            }
-            (false, None) => {}
-        }
-    });
+    let _ =
+        app.clone()
+            .run_on_main_thread(move || match (ativo, app.get_webview_window("widget")) {
+                (true, Some(window)) => {
+                    let _ = window.set_always_on_top(config.widget.sempre_na_frente);
+                }
+                (true, None) => show_widget_window(&app, &config),
+                (false, Some(window)) => {
+                    let _ = window.destroy();
+                }
+                (false, None) => {}
+            });
 }
 
 #[cfg(target_os = "macos")]
