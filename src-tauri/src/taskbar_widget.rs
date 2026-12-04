@@ -39,7 +39,11 @@ const WM_APP_UPDATE: u32 = WM_APP + 1;
 const FONT_POINT_DEFAULT: i32 = 9;
 
 /// Provedores exibidos, na ordem da esquerda para a direita.
-const SLOTS: [(&str, &str); 2] = [("codex", "Codex"), ("claude", "Claude")];
+const SLOTS: [(&str, &str); 3] = [
+    ("codex", "Codex"),
+    ("claude", "Claude"),
+    ("gemini", "Gemini"),
+];
 const SLOT_COUNT: usize = SLOTS.len();
 
 struct ProviderState {

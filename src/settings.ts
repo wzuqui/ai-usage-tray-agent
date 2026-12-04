@@ -24,6 +24,18 @@ interface ClaudeConfig {
   mostraNaTaskbarWindows: boolean;
   sessaoAuto: SessaoAutoConfig;
 }
+interface GeminiConfig {
+  habilitado: boolean;
+  mostraNaTaskbarWindows: boolean;
+  mostraNoWidget: boolean;
+  grupo: string;
+  caminhoCli: string;
+  sessaoAuto: SessaoAutoConfig;
+}
+interface GeminiCliStatus {
+  installed: boolean;
+  path: string | null;
+}
 interface BarraConfig {
   lado: string;
   deslocamento: number;
@@ -79,9 +91,13 @@ interface SettingsData {
   appVersion: string;
   config: AppConfig;
   sessaoAutoStatus?: SessaoAutoStatus;
+  sessaoAutoGeminiStatus?: SessaoAutoStatus;
   /** Ajustes gerais da sessão automática do Codex. Moram no contas.json (o
    * config.json não pode ganhar campos: a versão anterior o regrava). */
   sessaoAutoCodex?: SessaoAutoConfig;
+  /** Ajustes do provedor Gemini (Antigravity CLI). Moram no contas.json. */
+  gemini?: GeminiConfig;
+  geminiCli?: GeminiCliStatus;
 }
 /** Sessão automática de uma conta do Codex (memória do backend), na lista de
  * contas. O `aviso` diz por que nada está sendo enviado agora (sem janela de 5h,
@@ -90,6 +106,7 @@ type SessaoAutoContaStatus = Pick<SessaoAutoStatus, "ultimaTentativaEm" | "ultim
 interface SaveSettings {
   config: AppConfig;
   autostart: boolean;
+  gemini: GeminiConfig;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -102,10 +119,29 @@ const setRadio = (name: string, value: string): void => {
   if (el) el.checked = true;
 };
 
+let geminiCliInstalled = false;
+
+function normGeminiGrupo(value: string | undefined): "gemini" | "terceiros" | "maior" {
+  return value === "terceiros" || value === "maior" ? value : "gemini";
+}
+
+function renderGeminiCliStatus(cli: GeminiCliStatus | undefined): void {
+  geminiCliInstalled = !!cli?.installed;
+  const node = $("set-geminiCliStatus");
+  if (cli?.installed) {
+    node.className = "auth-status ok";
+    node.textContent = "Antigravity CLI pronto para coleta.";
+  } else {
+    node.className = "auth-status warn";
+    node.textContent = "Antigravity CLI (agy) não encontrado. Instale o CLI ou informe o caminho em contas.json.";
+  }
+}
+
 function fillForm(data: SettingsData): void {
   const c = data.config;
   const codex = c.providers.codex;
   const claude = c.providers.claude;
+  const gemini = data.gemini;
   const barra = c.barraTarefas;
   const widget = c.widget;
   const servidor = c.servidor;
@@ -119,9 +155,16 @@ function fillForm(data: SettingsData): void {
 
   $<HTMLInputElement>("set-claudeHab").checked = claude.habilitado !== false;
   $<HTMLInputElement>("set-claudeTaskbar").checked = claude.mostraNaTaskbarWindows !== false;
+
+  $<HTMLInputElement>("set-geminiHab").checked = !!gemini?.habilitado;
+  $<HTMLInputElement>("set-geminiTaskbar").checked = gemini?.mostraNaTaskbarWindows !== false;
+  $<HTMLSelectElement>("set-geminiGrupo").value = normGeminiGrupo(gemini?.grupo);
+  renderGeminiCliStatus(data.geminiCli);
   syncCartoes();
   preencherSessaoAuto("claude", claude.sessaoAuto);
   syncSessaoAuto(data.sessaoAutoStatus);
+  preencherSessaoAuto("gemini", gemini?.sessaoAuto);
+  syncSessaoAutoGemini(data.sessaoAutoGeminiStatus);
   syncSessaoAutoCampos("codex");
 
   $<HTMLSelectElement>("set-barraLado").value = barra.lado === "esquerda" ? "esquerda" : "direita";
@@ -134,6 +177,7 @@ function fillForm(data: SettingsData): void {
 
   $<HTMLInputElement>("set-wdgClaude").checked = widget?.mostraClaude !== false;
   $<HTMLInputElement>("set-wdgCodex").checked = widget?.mostraCodex !== false;
+  $<HTMLInputElement>("set-wdgGemini").checked = !!gemini?.mostraNoWidget;
   syncCartoes();
   $<HTMLInputElement>("set-wdgTopo").checked = widget?.sempreNaFrente !== false;
   $<HTMLInputElement>("set-wdgFundo").value = widget?.fundo ?? "";
@@ -190,9 +234,12 @@ function collect(): SaveSettings {
       janelas: $<HTMLSelectElement>("set-barraJanelas").value,
     },
     widget: {
-      // O widget aparece quando ao menos um provedor esta marcado; nao ha mais
-      // um checkbox separado de "mostrar widget".
-      habilitado: $<HTMLInputElement>("set-wdgClaude").checked || $<HTMLInputElement>("set-wdgCodex").checked,
+      // O widget aparece quando ao menos um provedor esta marcado; no config.json
+      // preserva a semantica legada (Claude/Codex), e o backend considera tambem o
+      // Gemini (contas.json) para abrir a janela.
+      habilitado:
+        $<HTMLInputElement>("set-wdgClaude").checked ||
+        $<HTMLInputElement>("set-wdgCodex").checked,
       mostraClaude: $<HTMLInputElement>("set-wdgClaude").checked,
       mostraCodex: $<HTMLInputElement>("set-wdgCodex").checked,
       fundo: $<HTMLInputElement>("set-wdgFundo").value.trim(),
@@ -209,7 +256,16 @@ function collect(): SaveSettings {
       pin: $<HTMLInputElement>("set-srvPin").value.trim(),
     },
   };
-  return { config, autostart: $<HTMLInputElement>("set-autostart").checked };
+  const gemini: GeminiConfig = {
+    habilitado: $<HTMLInputElement>("set-geminiHab").checked,
+    mostraNaTaskbarWindows: $<HTMLInputElement>("set-geminiTaskbar").checked,
+    mostraNoWidget: $<HTMLInputElement>("set-wdgGemini").checked,
+    grupo: normGeminiGrupo($<HTMLSelectElement>("set-geminiGrupo").value),
+    // O caminho do CLI só é editado à mão no contas.json; o backend preserva o do disco.
+    caminhoCli: "",
+    sessaoAuto: ajustesSessaoAuto("gemini"),
+  };
+  return { config, autostart: $<HTMLInputElement>("set-autostart").checked, gemini };
 }
 
 function syncColorPicker(): void {
@@ -606,9 +662,10 @@ function renderWidgetContas(p: ProvedorConta): void {
 /// Provedor desligado numa das abas Widget/Barra/Envio: as contas dele no cartão
 /// ficam apagadas e sem clique.
 function syncCartoes(): void {
-  for (const nome of ["Claude", "Codex"]) {
+  for (const nome of ["Claude", "Codex", "Gemini"]) {
     const n = nome.toLowerCase();
-    const cartoes: [string, string][] = [["wdg", `set-wdg${nome}`], ["barra", `set-${n}Taskbar`], ["envio", `set-${n}Enviar`]];
+    const cartoes: [string, string][] = [["wdg", `set-wdg${nome}`], ["barra", `set-${n}Taskbar`]];
+    if (nome !== "Gemini") cartoes.push(["envio", `set-${n}Enviar`]);
     for (const [aba, idSwitch] of cartoes) {
       $(`set-${aba}${nome}Card`).classList.toggle("off", !$<HTMLInputElement>(idSwitch).checked);
     }
@@ -910,6 +967,7 @@ function setBodyEnabled(bodyId: string, on: boolean): void {
 function syncProviderHints(): void {
   setBodyEnabled("set-codexBody", $<HTMLInputElement>("set-codexHab").checked);
   setBodyEnabled("set-claudeBody", $<HTMLInputElement>("set-claudeHab").checked);
+  setBodyEnabled("set-geminiBody", $<HTMLInputElement>("set-geminiHab").checked);
   syncProviderNotes();
 }
 
@@ -917,17 +975,20 @@ function syncProviderHints(): void {
 /// releitura de 5s (`get_sessao_auto_status`), então é preservado entre os `sync`
 /// disparados pelo próprio toggle.
 let lastSessaoAutoStatus: SessaoAutoStatus | undefined;
+let lastSessaoAutoGeminiStatus: SessaoAutoStatus | undefined;
+
+type ProvedorSessaoAuto = "claude" | "codex" | "gemini";
 
 /// Horários do modo agendado ("HH:MM", ordenados), por provedor. Fonte da verdade
 /// da lista enquanto o painel está aberto: os chips e o save leem daqui, porque
 /// não há um campo de formulário que caiba uma lista.
-const sessaoAutoHorarios: Record<ProvedorConta, string[]> = { claude: [], codex: [] };
+const sessaoAutoHorarios: Record<ProvedorSessaoAuto, string[]> = { claude: [], codex: [], gemini: [] };
 
-const sessaoAutoModo = (p: ProvedorConta): "automatico" | "agendado" =>
+const sessaoAutoModo = (p: ProvedorSessaoAuto): "automatico" | "agendado" =>
   radioValue(`${p}SessaoAutoModo`) === "agendado" ? "agendado" : "automatico";
 
 /// Preenche o cartão de sessão automática do provedor com os ajustes salvos.
-function preencherSessaoAuto(p: ProvedorConta, ajustes: SessaoAutoConfig | undefined): void {
+function preencherSessaoAuto(p: ProvedorSessaoAuto, ajustes: SessaoAutoConfig | undefined): void {
   $<HTMLInputElement>(`set-${p}SessaoAuto`).checked = !!ajustes?.habilitado;
   setRadio(`${p}SessaoAutoModo`, ajustes?.modo === "agendado" ? "agendado" : "automatico");
   sessaoAutoHorarios[p] = [...(ajustes?.horarios ?? [])];
@@ -935,7 +996,7 @@ function preencherSessaoAuto(p: ProvedorConta, ajustes: SessaoAutoConfig | undef
 }
 
 /// Ajustes do cartão como vão para o backend.
-function ajustesSessaoAuto(p: ProvedorConta): SessaoAutoConfig {
+function ajustesSessaoAuto(p: ProvedorSessaoAuto): SessaoAutoConfig {
   return {
     habilitado: $<HTMLInputElement>(`set-${p}SessaoAuto`).checked,
     modo: sessaoAutoModo(p),
@@ -949,10 +1010,10 @@ function ajustesSessaoAuto(p: ProvedorConta): SessaoAutoConfig {
 /// recente re-preenche o cartão (mesma ideia do `saveSeq` do auto-save).
 let sessaoAutoCodexSeq = 0;
 
-/// Grava os ajustes do cartão. O Claude vai no auto-save do config.json; o Codex,
-/// no contas.json (`set_sessao_auto_codex`).
-async function salvarSessaoAuto(p: ProvedorConta): Promise<void> {
-  if (p === "claude") {
+/// Grava os ajustes do cartão. Claude e Gemini vão no auto-save (`save_settings`);
+/// o Codex vai no contas.json (`set_sessao_auto_codex`).
+async function salvarSessaoAuto(p: ProvedorSessaoAuto): Promise<void> {
+  if (p === "claude" || p === "gemini") {
     scheduleAutoSave();
     return;
   }
@@ -970,10 +1031,11 @@ async function salvarSessaoAuto(p: ProvedorConta): Promise<void> {
   }
 }
 
-/// Reflete os campos do cartão depois de uma mudança (no Claude, junto com o
-/// status da reabertura).
-function syncSessaoAutoDe(p: ProvedorConta): void {
+/// Reflete os campos do cartão depois de uma mudança (no Claude e no Gemini, junto
+/// com o status da reabertura).
+function syncSessaoAutoDe(p: ProvedorSessaoAuto): void {
   if (p === "claude") syncSessaoAuto();
+  else if (p === "gemini") syncSessaoAutoGemini();
   else syncSessaoAutoCampos("codex");
 }
 
@@ -996,7 +1058,7 @@ function normHorario(valor: string): string | null {
 
 /// Desenha um chip por horário salvo, cada um com o botão de remover. Recriado
 /// inteiro a cada mudança: a lista é curta e assim não sobra listener velho.
-function renderSessaoAutoHorarios(p: ProvedorConta): void {
+function renderSessaoAutoHorarios(p: ProvedorSessaoAuto): void {
   const lista = $(`set-${p}SessaoAutoLista`);
   lista.textContent = "";
   sessaoAutoHorarios[p].forEach((horario) => {
@@ -1021,7 +1083,7 @@ function renderSessaoAutoHorarios(p: ProvedorConta): void {
 
 /// Adiciona o horário do campo à lista (ordenada, sem repetir) e salva. Ordenar
 /// "HH:MM" como texto já dá a ordem cronológica (as horas são zero-padded).
-function addSessaoAutoHorario(p: ProvedorConta): void {
+function addSessaoAutoHorario(p: ProvedorSessaoAuto): void {
   const input = $<HTMLInputElement>(`set-${p}SessaoAutoHora`);
   const horario = normHorario(input.value);
   if (!horario) return;
@@ -1035,7 +1097,7 @@ function addSessaoAutoHorario(p: ProvedorConta): void {
 
 /// Explica o modo escolhido. No agendado, mostra qual é o próximo horário — é o
 /// jeito mais rápido de o usuário confirmar que a lista faz o que ele espera.
-function sessaoAutoModoDesc(p: ProvedorConta): string {
+function sessaoAutoModoDesc(p: ProvedorSessaoAuto): string {
   const horarios = sessaoAutoHorarios[p];
   if (sessaoAutoModo(p) !== "agendado") {
     return "Assim que a janela de 5h expira, o app abre a próxima sozinho.";
@@ -1051,7 +1113,7 @@ function sessaoAutoModoDesc(p: ProvedorConta): string {
 
 /// Mostra as opções de modo/horários só quando a função está ligada, e avisa do
 /// agendado sem horário.
-function syncSessaoAutoCampos(p: ProvedorConta): void {
+function syncSessaoAutoCampos(p: ProvedorSessaoAuto): void {
   const ligado = $<HTMLInputElement>(`set-${p}SessaoAuto`).checked;
   const agendado = sessaoAutoModo(p) === "agendado";
   ($(`set-${p}SessaoAutoBody`) as HTMLElement).hidden = !ligado;
@@ -1104,6 +1166,33 @@ function syncSessaoAuto(status?: SessaoAutoStatus): void {
   if (tentativa?.classe) el.classList.add(tentativa.classe);
 }
 
+async function loadSessaoAutoGeminiStatus(): Promise<void> {
+  try {
+    syncSessaoAutoGemini(await invoke<SessaoAutoStatus>("get_sessao_auto_gemini_status"));
+  } catch {
+    // transitório; mantém o último status
+  }
+}
+
+function syncSessaoAutoGemini(status?: SessaoAutoStatus): void {
+  if (status !== undefined) lastSessaoAutoGeminiStatus = status;
+  syncSessaoAutoCampos("gemini");
+
+  const st = lastSessaoAutoGeminiStatus;
+  const el = $("set-geminiSessaoAutoStatus") as HTMLElement;
+  el.classList.remove("ok", "warn");
+  if (st?.aviso) {
+    el.hidden = false;
+    el.textContent = st.aviso;
+    el.classList.add("warn");
+    return;
+  }
+  const tentativa = st ? textoDaTentativa(st) : null;
+  el.hidden = !tentativa;
+  el.textContent = tentativa?.texto ?? "";
+  if (tentativa?.classe) el.classList.add(tentativa.classe);
+}
+
 /// Aviso por provedor (abas Envio, Barra de tarefas e Widget): se o provedor está
 /// desativado ou sem credenciais, avisa — mas o toggle segue operável.
 function providerNote(habilitado: boolean, configurado: boolean): string {
@@ -1124,10 +1213,17 @@ function syncProviderNotes(): void {
   const codexCfg = temContaAtiva("codex");
   const claudeOn = $<HTMLInputElement>("set-claudeHab").checked;
   const claudeCfg = temContaAtiva("claude");
+  const geminiOn = $<HTMLInputElement>("set-geminiHab").checked;
+  const geminiNote = !geminiOn
+    ? "Provedor desabilitado"
+    : !geminiCliInstalled
+      ? "CLI agy não encontrado"
+      : "";
   setNotes(["envio-codex-note"], providerNote(codexOn, codexCfg));
   setNotes(["envio-claude-note"], providerNote(claudeOn, claudeCfg));
   setNotes(["barra-codex-note", "wdg-codex-note"], providerNote(codexOn, codexCfg));
   setNotes(["barra-claude-note", "wdg-claude-note"], providerNote(claudeOn, claudeCfg));
+  setNotes(["barra-gemini-note", "wdg-gemini-note"], geminiNote);
 }
 
 /// Troca a aba levando o formulário da altura antiga até a nova e dando o fade de
@@ -1172,7 +1268,17 @@ export function initSettings(): void {
   $("set-srvHab").addEventListener("change", syncServerPinHint);
   $("set-srvPin").addEventListener("input", syncServerPinHint);
   $("set-codexHab").addEventListener("change", syncProviderHints);
-  for (const id of ["set-wdgClaude", "set-wdgCodex", "set-claudeTaskbar", "set-codexTaskbar", "set-claudeEnviar", "set-codexEnviar"]) {
+  $("set-geminiHab").addEventListener("change", syncProviderHints);
+  for (const id of [
+    "set-wdgClaude",
+    "set-wdgCodex",
+    "set-wdgGemini",
+    "set-claudeTaskbar",
+    "set-codexTaskbar",
+    "set-geminiTaskbar",
+    "set-claudeEnviar",
+    "set-codexEnviar",
+  ]) {
     $(id).addEventListener("change", syncCartoes);
   }
   wireContas("codex");
@@ -1184,7 +1290,12 @@ export function initSettings(): void {
     void loadSessaoAutoStatus();
   });
   $("set-claudeSessaoAutoModo").addEventListener("change", () => syncSessaoAuto());
-  for (const p of ["claude", "codex"] as const) {
+  $("set-geminiSessaoAuto").addEventListener("change", () => {
+    syncSessaoAutoGemini();
+    void loadSessaoAutoGeminiStatus();
+  });
+  $("set-geminiSessaoAutoModo").addEventListener("change", () => syncSessaoAutoGemini());
+  for (const p of ["claude", "codex", "gemini"] as const) {
     $(`set-${p}SessaoAutoAdd`).addEventListener("click", () => addSessaoAutoHorario(p));
     // Enter no campo de hora adiciona, em vez de nada acontecer.
     $(`set-${p}SessaoAutoHora`).addEventListener("keydown", (e) => {
@@ -1260,6 +1371,7 @@ export function initSettings(): void {
     }
     // A conta do CLI muda por fora (`claude /login`): relê a conta vigiada.
     if ($<HTMLInputElement>("set-claudeSessaoAuto").checked) void loadSessaoAutoStatus();
+    if ($<HTMLInputElement>("set-geminiSessaoAuto").checked) void loadSessaoAutoGeminiStatus();
   }, 5000);
 
   void loadSettings();

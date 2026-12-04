@@ -13,8 +13,7 @@ import {
   fmtExact,
   fmtRemaining,
   fmtTime,
-  ICON_CLAUDE,
-  iconCodex,
+  iconProvider,
   pctText,
   SEM_LIMITES,
   TEXTO_SEM_LIMITES,
@@ -38,7 +37,7 @@ export interface ProviderHistory {
 export interface ContaUso {
   /// "<provedor>:<id>" (ou só "<provedor>" no card do provedor sem conta).
   chave: string;
-  provedor: "claude" | "codex";
+  provedor: "claude" | "codex" | "gemini";
   /// Apelido, senão o e-mail. Nulo no card do provedor sem conta.
   rotulo: string | null;
   principal: boolean;
@@ -193,7 +192,7 @@ function sparkline(series: HistPoint[], accent: string, key: string, label: stri
   </div>`;
 }
 
-const NOMES: Record<ContaUso["provedor"], string> = { claude: "Claude", codex: "Codex" };
+const NOMES: Record<ContaUso["provedor"], string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
 
 /// As contas de um provedor, na ordem dos cards. Um card por provedor; com mais de
 /// uma conta, as setas do cabeçalho alternam entre elas.
@@ -382,7 +381,7 @@ function renderCard(g: Grupo): string {
   const atual = contaAtual(g);
   const corpo = corpoConta(atual);
   const label = NOMES[g.provedor];
-  const icon = g.provedor === "codex" ? iconCodex() : ICON_CLAUDE;
+  const icon = iconProvider(g.provedor);
   // No modo reordenar, o card fica arrastável e ganha uma alça no cabeçalho.
   const grip = reordering ? '<span class="uprov-grip" aria-hidden="true">⠿</span>' : "";
   let conteudo = corpo.html;

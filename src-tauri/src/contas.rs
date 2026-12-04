@@ -45,17 +45,19 @@ pub const MAX_APELIDO: usize = 20;
 pub enum Provedor {
     Claude,
     Codex,
+    Gemini,
 }
 
 impl Provedor {
-    pub const TODOS: [Provedor; 2] = [Provedor::Claude, Provedor::Codex];
+    pub const TODOS: [Provedor; 3] = [Provedor::Claude, Provedor::Codex, Provedor::Gemini];
 
-    /// Chave do provedor ("claude"/"codex"), a mesma de `providers.ordem`, do
+    /// Chave do provedor ("claude"/"codex"/"gemini"), a mesma de `providers.ordem`, do
     /// `ferramenta` das metricas e do prefixo das chaves de conta.
     pub fn chave(self) -> &'static str {
         match self {
             Provedor::Claude => "claude",
             Provedor::Codex => "codex",
+            Provedor::Gemini => "gemini",
         }
     }
 
@@ -63,6 +65,7 @@ impl Provedor {
         match self {
             Provedor::Claude => "Claude",
             Provedor::Codex => "Codex",
+            Provedor::Gemini => "Gemini",
         }
     }
 
@@ -71,6 +74,7 @@ impl Provedor {
         match chave.split(':').next()? {
             "claude" => Some(Provedor::Claude),
             "codex" => Some(Provedor::Codex),
+            "gemini" => Some(Provedor::Gemini),
             _ => None,
         }
     }
@@ -80,6 +84,7 @@ impl Provedor {
         match self {
             Provedor::Claude => claude_auth::auth_file(config_dir),
             Provedor::Codex => codex_auth::auth_file(config_dir),
+            Provedor::Gemini => config_dir.join("gemini-auth.json"),
         }
     }
 
@@ -93,6 +98,9 @@ impl Provedor {
         match self {
             Provedor::Claude => claude_auth::identity(arquivo),
             Provedor::Codex => codex_auth::identity(arquivo),
+            // O Gemini usa a sessao ativa do Antigravity CLI (`agy usage --json`),
+            // sem arquivos de credenciais proprios.
+            Provedor::Gemini => None,
         }
     }
 }
@@ -342,6 +350,40 @@ pub struct Prefs {
     /// volta desligado, que e' o padrao seguro. Ausente = desligada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sessao_auto_codex: Option<crate::SessaoAutoConfig>,
+    /// Configuracoes do provedor Gemini (Antigravity CLI `agy usage --json`).
+    /// Mora em `contas.json` para manter `config.json` compativel com a versao
+    /// anterior (ver `config_json_mantem_o_formato_da_versao_anterior`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini: Option<GeminiConfig>,
+}
+
+/// Configuracoes do provedor Gemini (coleta via Antigravity CLI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GeminiConfig {
+    /// Desligado por padrao para nao gerar erro em maquinas sem `agy` instalado.
+    pub habilitado: bool,
+    pub mostra_na_taskbar_windows: bool,
+    pub mostra_no_widget: bool,
+    /// Grupo de cota do `agy usage --json`: `"gemini"` (padrao), `"terceiros"` ou `"maior"`.
+    pub grupo: String,
+    /// Caminho opcional do executavel `agy`. Vazio = descobrir automaticamente.
+    pub caminho_cli: String,
+    /// Reabertura automatica da janela de sessao (5h) via `agy -p`.
+    pub sessao_auto: crate::SessaoAutoConfig,
+}
+
+impl Default for GeminiConfig {
+    fn default() -> Self {
+        Self {
+            habilitado: false,
+            mostra_na_taskbar_windows: true,
+            mostra_no_widget: false,
+            grupo: crate::gemini_usage::GRUPO_GEMINI.to_string(),
+            caminho_cli: String::new(),
+            sessao_auto: crate::SessaoAutoConfig::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -399,6 +441,11 @@ impl Prefs {
     /// Ajustes gerais da sessao automatica do Codex (padrao: desligada).
     pub fn sessao_auto_codex(&self) -> crate::SessaoAutoConfig {
         self.sessao_auto_codex.clone().unwrap_or_default()
+    }
+
+    /// Ajustes do provedor Gemini (padrao: desligado).
+    pub fn gemini(&self) -> GeminiConfig {
+        self.gemini.clone().unwrap_or_default()
     }
 }
 
@@ -493,6 +540,26 @@ pub fn definir_sessao_auto_codex(
     prefs.sessao_auto_codex = Some(ajustes.clone());
     gravar_prefs_sem_trava(config_dir, &prefs)?;
     Ok(ajustes)
+}
+
+/// Grava os ajustes do provedor Gemini no `contas.json`, preservando `caminho_cli`
+/// (editavel so' a' mao no `contas.json`, mesmo padrao de Claude e Codex).
+/// Devolve `(anterior, gravado)` de dentro da trava para quem chama detectar
+/// mudancas de grupo ou de reabertura automatica.
+pub fn definir_gemini(
+    config_dir: &Path,
+    mut ajustes: GeminiConfig,
+) -> Result<(GeminiConfig, GeminiConfig), String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    let anterior = prefs.gemini();
+    ajustes.caminho_cli = anterior.caminho_cli.clone();
+    ajustes.grupo = crate::gemini_usage::normalize_grupo(&ajustes.grupo);
+    ajustes.sessao_auto.caminho_cli.clear();
+    crate::normalize_sessao_auto(&mut ajustes.sessao_auto);
+    prefs.gemini = Some(ajustes.clone());
+    gravar_prefs_sem_trava(config_dir, &prefs)?;
+    Ok((anterior, ajustes))
 }
 
 /// Grava a conta escolhida (barra ou envio) no mapa por provedor que `mapa` aponta.
@@ -875,5 +942,33 @@ mod tests {
             ler_prefs(&dir).ordem,
             vec!["claude:b", "claude:a", "codex:x"]
         );
+    }
+
+    #[test]
+    fn definir_gemini_preserva_caminho_cli_e_normaliza_grupo() {
+        let dir = pasta("gemini");
+        let mut prefs = ler_prefs(&dir);
+        let mut inicial = prefs.gemini();
+        inicial.caminho_cli = "C:\\agy\\agy.exe".to_string();
+        prefs.gemini = Some(inicial);
+        gravar_prefs_sem_trava(&dir, &prefs).unwrap();
+
+        let (anterior, gravado) = definir_gemini(
+            &dir,
+            GeminiConfig {
+                habilitado: true,
+                mostra_na_taskbar_windows: true,
+                mostra_no_widget: true,
+                grupo: "3p".to_string(),
+                caminho_cli: String::new(),
+                sessao_auto: crate::SessaoAutoConfig::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(anterior.grupo, "gemini");
+        assert_eq!(gravado.grupo, "terceiros");
+        assert_eq!(gravado.caminho_cli, "C:\\agy\\agy.exe");
+        let lido = ler_prefs(&dir).gemini();
+        assert_eq!(lido, gravado);
     }
 }

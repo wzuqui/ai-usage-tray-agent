@@ -55,6 +55,26 @@ export function iconCodex(): string {
   );
 }
 
+let geminiIconSeq = 0;
+export function iconGemini(): string {
+  const id = "geminig" + ++geminiIconSeq;
+  return (
+    '<svg class="pico" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<defs><linearGradient id="' + id + '" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">' +
+        '<stop offset="0" stop-color="#4b90ff"/><stop offset=".55" stop-color="#9b72cb"/>' +
+        '<stop offset="1" stop-color="#d96570"/></linearGradient></defs>' +
+      '<path fill="url(#' + id + ')" d="M12 2C12.7 7.6 16.4 11.3 22 12C16.4 12.7 12.7 16.4 12 22C11.3 16.4 7.6 12.7 2 12C7.6 11.3 11.3 7.6 12 2Z"/>' +
+    '</svg>'
+  );
+}
+
+export function iconProvider(provedorOrLabel: string): string {
+  const key = provedorOrLabel.trim().toLowerCase();
+  if (key === "codex") return iconCodex();
+  if (key === "gemini") return iconGemini();
+  return ICON_CLAUDE;
+}
+
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);

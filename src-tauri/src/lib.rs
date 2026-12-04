@@ -17,6 +17,7 @@ mod claude_auth;
 mod codex_auth;
 mod codex_dashboard;
 mod contas;
+mod gemini_usage;
 mod http_server;
 mod sessao_auto_codex;
 mod usage_dashboard;
@@ -582,6 +583,7 @@ struct SharedState {
     sessao_auto: Mutex<SessaoAutoState>,
     /// Sessao automatica do Codex, por conta (ver `sessao_auto_codex`).
     sessao_auto_codex: sessao_auto_codex::Estado,
+    sessao_auto_gemini: Mutex<SessaoAutoState>,
 }
 
 /// Estado em memoria da reabertura automatica. Nao vai para o disco: e' so' o
@@ -597,6 +599,14 @@ struct SessaoAutoState {
     last_slot: Option<(NaiveDate, u32)>,
     /// Ha' uma chamada ao CLI em andamento (ela roda fora do ciclo de coleta).
     running: bool,
+    /// Ultimo disparo concluiu com sucesso, mas a janela de 5h ainda nao abriu.
+    ultimo_disparo_ok_sem_abrir: bool,
+    /// Disparo pausado apos um sucesso que nao abriu a janela (evita loop quando
+    /// o modelo padrao do CLI pertence a outro grupo de cota).
+    travado_sem_abrir: bool,
+    /// Incrementada ao mudar grupo/ajustes de reabertura, para um disparo antigo
+    /// que termine depois nao reativar a trava na configuracao nova.
+    geracao: u64,
     status: SessaoAutoStatus,
 }
 
@@ -629,6 +639,13 @@ struct SessaoAutoStatus {
 fn lock_sessao_auto(shared: &SharedState) -> std::sync::MutexGuard<'_, SessaoAutoState> {
     shared
         .sessao_auto
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn lock_sessao_auto_gemini(shared: &SharedState) -> std::sync::MutexGuard<'_, SessaoAutoState> {
+    shared
+        .sessao_auto_gemini
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -792,6 +809,7 @@ pub fn run() {
             claude_login,
             claude_auth_status,
             get_sessao_auto_status,
+            get_sessao_auto_gemini_status,
             set_conta_sessao_auto,
             testar_sessao_auto_codex,
             set_sessao_auto_codex,
@@ -834,6 +852,7 @@ pub fn run() {
                 pending_update: Mutex::new(None),
                 sessao_auto: Mutex::new(SessaoAutoState::default()),
                 sessao_auto_codex: sessao_auto_codex::Estado::default(),
+                sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
             });
 
             app.manage(paths.clone());
@@ -922,6 +941,8 @@ struct SaveSettings {
     config: AppConfig,
     #[serde(default)]
     autostart: bool,
+    #[serde(default)]
+    gemini: Option<contas::GeminiConfig>,
 }
 
 /// Estado exposto ao painel de configuracoes: o config.json (normalizado), a
@@ -936,15 +957,25 @@ fn settings_value<R: Runtime>(app: &AppHandle<R>, paths: &RuntimePaths) -> Value
         .try_state::<Arc<SharedState>>()
         .map(|shared| status_da_sessao_auto(paths, &shared))
         .unwrap_or_default();
+    let sessao_auto_gemini_status = app
+        .try_state::<Arc<SharedState>>()
+        .map(|shared| lock_sessao_auto_gemini(&shared).status.clone())
+        .unwrap_or_default();
 
+    let prefs = contas::ler_prefs(&paths.config_dir);
+    let gemini = prefs.gemini();
     let mut value = json!({
         "autostart": autostart,
         "os": std::env::consts::OS,
         "autostartLabel": autostart_label(),
         "appVersion": app.package_info().version.to_string(),
         "sessaoAutoStatus": sessao_auto_status,
+        "sessaoAutoGeminiStatus": sessao_auto_gemini_status,
         // Ajustes gerais da sessao automatica do Codex: moram no `contas.json`.
-        "sessaoAutoCodex": contas::ler_prefs(&paths.config_dir).sessao_auto_codex(),
+        "sessaoAutoCodex": prefs.sessao_auto_codex(),
+        // Ajustes do provedor Gemini (Antigravity CLI): moram no `contas.json`.
+        "gemini": &gemini,
+        "geminiCli": gemini_usage::cli_status(&gemini.caminho_cli),
     });
     value["config"] = serde_json::to_value(&config).unwrap_or(Value::Null);
     value
@@ -1001,6 +1032,35 @@ fn save_settings(
 
     write_config(paths.inner(), &config)
         .map_err(|error| format!("falha ao salvar config.json: {error}"))?;
+    if let Some(gemini) = settings.gemini {
+        let (anterior, gravado) = contas::definir_gemini(&paths.config_dir, gemini)?;
+        let grupo_mudou = anterior.grupo != gravado.grupo;
+        let sessao_auto_mudou = anterior.sessao_auto != gravado.sessao_auto
+            || anterior.habilitado != gravado.habilitado;
+        if let Some(shared) = app.try_state::<Arc<SharedState>>() {
+            if grupo_mudou {
+                // Limpa metrica e historico de 5h do Gemini ao trocar de grupo de cota,
+                // para nao misturar amostras de cotas diferentes no grafico.
+                let mut snapshot = lock_snapshot(shared.inner());
+                snapshot.metrics.remove("gemini");
+                for amostra in &mut snapshot.usage_history {
+                    amostra.valores.remove("gemini");
+                }
+                snapshot
+                    .usage_history
+                    .retain(|amostra| !amostra.valores.is_empty());
+            }
+            if grupo_mudou || sessao_auto_mudou {
+                // Destrava a protecao anti-loop imediatamente ao mudar grupo ou
+                // religar/alterar a reabertura automatica.
+                let mut auto = lock_sessao_auto_gemini(shared.inner());
+                auto.geracao = auto.geracao.wrapping_add(1);
+                auto.ultimo_disparo_ok_sem_abrir = false;
+                auto.travado_sem_abrir = false;
+                auto.status.aviso = None;
+            }
+        }
+    }
     apply_autostart(&app, settings.autostart);
     // (Re)aplica o servidor HTTP dos dashboards: liga/desliga e re-bind conforme o
     // host/porta/PIN recem-salvos (idempotente; invalida sessoes antigas).
@@ -1008,11 +1068,31 @@ fn save_settings(
     Ok(settings_value(&app, paths.inner()))
 }
 
-fn provedor_habilitado(config: &AppConfig, provedor: Provedor) -> bool {
+fn provedor_habilitado(config: &AppConfig, prefs: &contas::Prefs, provedor: Provedor) -> bool {
     match provedor {
         Provedor::Claude => config.providers.claude.habilitado,
         Provedor::Codex => config.providers.codex.habilitado,
+        Provedor::Gemini => prefs.gemini().habilitado,
     }
+}
+
+/// Ordem dos provedores (Claude, Codex, Gemini) combinando `contas.json` (`prefs.ordem`,
+/// que pode incluir "gemini") com `config.providers.ordem` e o padrao `Provedor::TODOS`.
+fn ordem_dos_provedores(config: &AppConfig, prefs: &contas::Prefs) -> Vec<Provedor> {
+    let mut ordem: Vec<Provedor> = Vec::new();
+    for chave in prefs.ordem.iter().chain(config.providers.ordem.iter()) {
+        if let Some(provedor) = Provedor::da_chave(chave) {
+            if !ordem.contains(&provedor) {
+                ordem.push(provedor);
+            }
+        }
+    }
+    for provedor in Provedor::TODOS {
+        if !ordem.contains(&provedor) {
+            ordem.push(provedor);
+        }
+    }
+    ordem
 }
 
 /// Um card da tela "Uso atual": uma conta conectada ou, para um provedor sem conta,
@@ -1036,13 +1116,8 @@ fn entradas_de_uso(
     prefs: &contas::Prefs,
 ) -> Vec<EntradaUso> {
     let mut entradas = Vec::new();
-    for provedor in config
-        .providers
-        .ordem
-        .iter()
-        .filter_map(|k| Provedor::da_chave(k))
-    {
-        let habilitado = provedor_habilitado(config, provedor);
+    for provedor in ordem_dos_provedores(config, prefs) {
+        let habilitado = provedor_habilitado(config, prefs, provedor);
         let contas = if habilitado {
             contas::listar(config_dir, provedor)
         } else {
@@ -1456,6 +1531,13 @@ fn apply_paused<R: Runtime>(
 /// `contas` traz uma entrada por conta (e o card do provedor sem conta), na ordem
 /// da tela "Uso atual", que tambem e' a ordem dos provedores no widget. `mostra`:
 /// o provedor ligado no widget E a conta ligada (aba Widget).
+/// O widget deve estar aberto quando Claude/Codex estiverem marcados no
+/// `config.json` OU quando o Gemini estiver habilitado e marcado no `contas.json`.
+fn widget_habilitado(config: &AppConfig, prefs: &contas::Prefs) -> bool {
+    let gemini = prefs.gemini();
+    config.widget.habilitado || (gemini.habilitado && gemini.mostra_no_widget)
+}
+
 fn widget_state_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
     let snapshot = lock_snapshot(shared).clone();
     let config = read_config(paths);
@@ -1467,6 +1549,7 @@ fn widget_state_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value 
             let provedor_ligado = match entrada.provedor {
                 Provedor::Claude => widget.mostra_claude,
                 Provedor::Codex => widget.mostra_codex,
+                Provedor::Gemini => prefs.gemini().mostra_no_widget,
             };
             json!({
                 "chave": entrada.chave,
@@ -1481,7 +1564,7 @@ fn widget_state_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value 
         .collect();
     json!({
         "contas": contas,
-        "habilitado": widget.habilitado,
+        "habilitado": widget_habilitado(&config, &prefs),
         "fundo": widget.fundo,
         "opacidade": widget.opacidade,
         "janelas": widget.janelas,
@@ -1722,20 +1805,25 @@ fn round_widget_window(hwnd: windows::Win32::Foundation::HWND) {
 /// operacoes de janela sao despachadas para a main thread.
 #[cfg(not(target_os = "macos"))]
 fn apply_widget<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
+    let prefs = app
+        .try_state::<RuntimePaths>()
+        .map(|paths| contas::ler_prefs(&paths.config_dir))
+        .unwrap_or_default();
+    let ativo = widget_habilitado(config, &prefs);
     let app = app.clone();
     let config = config.clone();
-    let _ = app.clone().run_on_main_thread(move || {
-        match (config.widget.habilitado, app.get_webview_window("widget")) {
-            (true, Some(window)) => {
-                let _ = window.set_always_on_top(config.widget.sempre_na_frente);
-            }
-            (true, None) => show_widget_window(&app, &config),
-            (false, Some(window)) => {
-                let _ = window.destroy();
-            }
-            (false, None) => {}
-        }
-    });
+    let _ =
+        app.clone()
+            .run_on_main_thread(move || match (ativo, app.get_webview_window("widget")) {
+                (true, Some(window)) => {
+                    let _ = window.set_always_on_top(config.widget.sempre_na_frente);
+                }
+                (true, None) => show_widget_window(&app, &config),
+                (false, Some(window)) => {
+                    let _ = window.destroy();
+                }
+                (false, None) => {}
+            });
 }
 
 #[cfg(target_os = "macos")]
@@ -2004,10 +2092,16 @@ fn current_interval(paths: &RuntimePaths) -> u64 {
 /// Data de modificacao do config.json, usada para detectar edicoes externas.
 /// `None` quando o arquivo nao pode ser lido (ex.: durante um save atomico do
 /// editor); a comparacao com o valor anterior ainda detecta a transicao.
-fn config_mtime(paths: &RuntimePaths) -> Option<std::time::SystemTime> {
-    fs::metadata(&paths.config_file)
+fn config_mtime(
+    paths: &RuntimePaths,
+) -> (Option<std::time::SystemTime>, Option<std::time::SystemTime>) {
+    let config = fs::metadata(&paths.config_file)
         .and_then(|meta| meta.modified())
-        .ok()
+        .ok();
+    let contas = fs::metadata(paths.config_dir.join("contas.json"))
+        .and_then(|meta| meta.modified())
+        .ok();
+    (config, contas)
 }
 
 /// Cliente HTTP compartilhado entre ciclos de coleta. Construido uma unica vez
@@ -2037,9 +2131,10 @@ struct Alvo {
 }
 
 fn alvos_da_coleta(config: &AppConfig, config_dir: &Path) -> Vec<Alvo> {
+    let prefs = contas::ler_prefs(config_dir);
     let mut alvos = Vec::new();
     for provedor in Provedor::TODOS {
-        if !provedor_habilitado(config, provedor) {
+        if !provedor_habilitado(config, &prefs, provedor) {
             continue;
         }
         let contas = contas::listar(config_dir, provedor);
@@ -2070,6 +2165,7 @@ fn envia_ao_loki(config: &AppConfig, alvo: &Alvo, pausado: bool, escolhida: Opti
     let provedor_ligado = match alvo.provedor {
         Provedor::Claude => config.envio.claude,
         Provedor::Codex => config.envio.codex,
+        Provedor::Gemini => false,
     };
     let e_a_enviada = escolhida.map_or(alvo.principal, |chave| chave == alvo.chave);
     !pausado && provedor_ligado && e_a_enviada
@@ -2126,14 +2222,22 @@ fn run_collection_cycle<R: Runtime>(
     // faria o ciclo (e a janela do `cycle_lock`) somar as latencias. As coletas sao
     // puras (client + config + arquivo da conta), sem tocar no estado compartilhado;
     // o processamento (snapshot, envio, log) acontece depois, em sequencia.
+    let gemini_cfg = contas::ler_prefs(&paths.config_dir).gemini();
+    let usuario_gemini = normalized_user(&config.usuario);
     let resultados: Vec<Result<UsageMetric, String>> = thread::scope(|scope| {
-        let (client, config) = (&client, &config);
+        let (client, config, gemini_cfg, usuario_gemini) =
+            (&client, &config, &gemini_cfg, &usuario_gemini);
         let handles: Vec<_> = alvos
             .iter()
             .map(|alvo| {
                 scope.spawn(move || match alvo.provedor {
                     Provedor::Claude => collect_claude_metric(client, config, &alvo.arquivo),
                     Provedor::Codex => collect_codex_metric(client, config, &alvo.arquivo),
+                    Provedor::Gemini => gemini_usage::collect(
+                        usuario_gemini,
+                        &gemini_cfg.grupo,
+                        &gemini_cfg.caminho_cli,
+                    ),
                 })
             })
             .collect();
@@ -2154,6 +2258,14 @@ fn run_collection_cycle<R: Runtime>(
     let prefs = contas::ler_prefs(&paths.config_dir);
     let mut had_error = false;
     for (alvo, result) in alvos.iter().zip(resultados) {
+        // Se o usuario desabilitou o Gemini ou trocou o grupo enquanto `agy usage`
+        // rodava, descarta o resultado antigo para nao enviar ao Loki nem misturar o grafico.
+        if alvo.provedor == Provedor::Gemini {
+            let atual = prefs.gemini();
+            if !atual.habilitado || atual.grupo != gemini_cfg.grupo {
+                continue;
+            }
+        }
         let escolhida = enviada_escolhida(&prefs, &alvos, alvo.provedor);
         had_error |= handle_collected(
             app,
@@ -2183,6 +2295,8 @@ fn run_collection_cycle<R: Runtime>(
     maybe_reopen_claude_session(paths, shared, &config);
     // O mesmo para cada conta do Codex com a abertura automatica ligada.
     sessao_auto_codex::talvez_abrir(paths, shared, &config, &prefs, &alvos);
+    // E para o Gemini (via Antigravity CLI `agy -p`).
+    maybe_reopen_gemini_session(paths, shared, &config, &prefs);
 
     // Um unico refresh do tray por ciclo (os erros acima usam `record_runtime_error`,
     // que nao refresca, para nao repintar varias vezes).
@@ -2489,6 +2603,163 @@ fn maybe_reopen_claude_session(
             }
         }
     });
+}
+
+/// Reabertura automatica da janela de sessao (5h) do Gemini via `agy -p "Oi"`.
+/// Segue exatamente o mesmo fluxo de `maybe_reopen_claude_session`: dispara em
+/// segundo plano quando a coleta bem-sucedida indica janela fechada (`reset_em: None`)
+/// e a cota semanal nao esta' esgotada, respeitando o modo (`automatico`/`agendado`),
+/// cooldown de 3 min e timeout de 2 min.
+fn maybe_reopen_gemini_session(
+    paths: &RuntimePaths,
+    shared: &Arc<SharedState>,
+    config: &AppConfig,
+    prefs: &contas::Prefs,
+) {
+    let gemini = prefs.gemini();
+    if !gemini.habilitado || !gemini.sessao_auto.habilitado {
+        let mut state = lock_sessao_auto_gemini(shared);
+        state.ultimo_disparo_ok_sem_abrir = false;
+        state.travado_sem_abrir = false;
+        state.status.aviso = None;
+        return;
+    }
+
+    let (janela_aberta, sem_janela) = {
+        let snapshot = lock_snapshot(shared);
+        match snapshot.metrics.get("gemini") {
+            Some(metric) if metric.status == "ok" => {
+                let aberta = metric.reset_em.is_some();
+                // Exige `uso_percentual.is_some()` para garantir que a janela de 5h
+                // existe (e nao foi omitida pelo CLI) e esta' fechada (`reset_em: None`).
+                let fechada = metric.uso_percentual.is_some()
+                    && metric.reset_em.is_none()
+                    && metric.uso_percentual_7d.is_none_or(|p| p < 100.0);
+                (aberta, fechada)
+            }
+            _ => (false, false),
+        }
+    };
+    if janela_aberta {
+        let mut state = lock_sessao_auto_gemini(shared);
+        state.ultimo_disparo_ok_sem_abrir = false;
+        state.travado_sem_abrir = false;
+        state.status.aviso = None;
+        return;
+    }
+    if !sem_janela {
+        return;
+    }
+
+    let slot = if gemini.sessao_auto.modo == SESSAO_AUTO_MODO_AGENDADO {
+        let agora = Local::now();
+        match sessao_auto_slot_devido(&gemini.sessao_auto, config.intervalo_segundos, agora) {
+            Some(minuto) => Some((agora.date_naive(), minuto)),
+            None => return,
+        }
+    } else {
+        None
+    };
+
+    let geracao = {
+        let mut state = lock_sessao_auto_gemini(shared);
+        if state.running
+            || state.travado_sem_abrir
+            || state
+                .last_attempt
+                .is_some_and(|at| at.elapsed() < SESSAO_AUTO_COOLDOWN)
+        {
+            return;
+        }
+        // Protecao anti-loop: o disparo anterior terminou com sucesso, o cooldown
+        // passou e a janela de 5h continua fechada (ex.: modelo padrao do `agy` e'
+        // de outro grupo de cota). Pausa ate' a janela abrir ou o recurso ser religado.
+        if state.ultimo_disparo_ok_sem_abrir {
+            state.travado_sem_abrir = true;
+            state.status.aviso = Some(
+                "O último disparo concluiu, mas a janela de 5h não abriu. Verifique se o modelo padrão do agy corresponde à cota acompanhada."
+                    .to_string(),
+            );
+            return;
+        }
+        if slot.is_some() {
+            if state.last_slot == slot {
+                return;
+            }
+            state.last_slot = slot;
+        }
+        state.last_attempt = Some(Instant::now());
+        state.running = true;
+        state.status.em_execucao = true;
+        state.status.aviso = None;
+        state.status.ultima_tentativa_em = Some(Utc::now().to_rfc3339());
+        state.geracao
+    };
+
+    let paths = paths.clone();
+    let shared = shared.clone();
+    let caminho_cli = gemini.caminho_cli.clone();
+    thread::spawn(move || {
+        let resultado = run_gemini_session_opener(&paths, &caminho_cli);
+
+        let mut state = lock_sessao_auto_gemini(&shared);
+        state.running = false;
+        state.status.em_execucao = false;
+        let erro_novo = match (&resultado, &state.status.ultimo_erro) {
+            (Err(atual), Some(anterior)) => atual != anterior,
+            _ => true,
+        };
+        match resultado {
+            Ok(()) => {
+                if state.geracao == geracao {
+                    state.ultimo_disparo_ok_sem_abrir = true;
+                }
+                state.status.ultimo_ok = Some(true);
+                state.status.ultimo_erro = None;
+                let _ = append_log_line(
+                    &paths,
+                    "info",
+                    "Sessao do Gemini reaberta automaticamente.",
+                    Some(json!({ "ferramenta": "gemini", "mensagem": SESSAO_AUTO_MENSAGEM })),
+                );
+            }
+            Err(erro) => {
+                state.status.ultimo_ok = Some(false);
+                if erro_novo {
+                    let _ = append_log_line(
+                        &paths,
+                        "error",
+                        "Falha ao reabrir a sessao do Gemini.",
+                        Some(json!({ "ferramenta": "gemini", "error": erro })),
+                    );
+                }
+                state.status.ultimo_erro = Some(erro);
+            }
+        }
+    });
+}
+
+fn run_gemini_session_opener(paths: &RuntimePaths, caminho_cli: &str) -> Result<(), String> {
+    let bin = gemini_usage::resolve_cli(caminho_cli).ok_or_else(|| {
+        "Antigravity CLI (agy) não encontrado. Instale o CLI ou informe o caminho em contas.json."
+            .to_string()
+    })?;
+    let work_dir = paths.config_dir.join("sessao-auto-gemini");
+    let _ = fs::create_dir_all(&work_dir);
+
+    let mut command = Command::new(&bin);
+    // Flags antes do argumento posicional (parser estilo Go do `agy`).
+    command
+        .args([
+            "--effort",
+            "low",
+            "--disable-slash-commands",
+            "-p",
+            SESSAO_AUTO_MENSAGEM,
+        ])
+        .current_dir(&work_dir);
+
+    executar_cli(command, "Antigravity CLI")
 }
 
 /// Qual horario agendado esta' "devido" agora (minuto do dia), se algum.
@@ -3336,6 +3607,11 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
             .try_state::<RuntimePaths>()
             .map(|paths| read_config(paths.inner()));
 
+        let prefs = app
+            .try_state::<RuntimePaths>()
+            .map(|paths| contas::ler_prefs(&paths.config_dir))
+            .unwrap_or_default();
+
         // Metrica de provider desabilitado nao deve sobreviver no snapshot: senao
         // o menu do tray (e o titulo no Linux) exibiriam um valor obsoleto depois
         // de desligar o provider. O snapshot e' a fonte unica (tambem lida por "Uso atual" e pelo
@@ -3344,19 +3620,12 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
             let mut guard = lock_snapshot(shared);
             if let Some(config) = &config {
                 guard.metrics.retain(|chave, _| {
-                    Provedor::da_chave(chave).is_some_and(|p| provedor_habilitado(config, p))
+                    Provedor::da_chave(chave)
+                        .is_some_and(|p| provedor_habilitado(config, &prefs, p))
                 });
             }
             guard.clone()
         };
-
-        // Uma conta por provedor na barra de tarefas (no Linux, no titulo do tray): a
-        // escolhida na aba Barra, ou a principal sem escolha.
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let prefs = app
-            .try_state::<RuntimePaths>()
-            .map(|paths| contas::ler_prefs(&paths.config_dir))
-            .unwrap_or_default();
 
         #[cfg(target_os = "windows")]
         {
@@ -3366,9 +3635,14 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
                 taskbar_widget::set_side(config.barra_tarefas.lado_esquerdo());
                 taskbar_widget::set_font_size(config.barra_tarefas.tamanho_fonte_pt());
                 taskbar_widget::set_font_color(config.barra_tarefas.cor_fonte_rgb());
-                taskbar_widget::set_order(&config.providers.ordem);
+                let ordem_barra: Vec<String> = ordem_dos_provedores(config, &prefs)
+                    .into_iter()
+                    .map(|p| p.chave().to_string())
+                    .collect();
+                taskbar_widget::set_order(&ordem_barra);
                 let mostrar_hora = config.barra_tarefas.mostrar_hora_reset();
                 let (mostra_sessao, mostra_semanal) = parse_janelas(&config.barra_tarefas.janelas);
+                let gemini = prefs.gemini();
                 taskbar_widget::set_provider(
                     "codex",
                     config.providers.codex.habilitado
@@ -3391,15 +3665,38 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
                         mostra_semanal,
                     ),
                 );
+                taskbar_widget::set_provider(
+                    "gemini",
+                    gemini.habilitado && gemini.mostra_na_taskbar_windows,
+                    widget_detail(
+                        snapshot.metrica_da_barra(&prefs, Provedor::Gemini),
+                        mostrar_hora,
+                        mostra_sessao,
+                        mostra_semanal,
+                    ),
+                );
             }
         }
 
         #[cfg(target_os = "linux")]
-        tray.set_title(Some(format!(
-            "C:{} / Cl:{}",
-            metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Codex)),
-            metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Claude))
-        )))?;
+        {
+            let gemini = prefs.gemini();
+            let title = if gemini.habilitado {
+                format!(
+                    "C:{} / Cl:{} / G:{}",
+                    metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Codex)),
+                    metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Claude)),
+                    metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Gemini))
+                )
+            } else {
+                format!(
+                    "C:{} / Cl:{}",
+                    metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Codex)),
+                    metric_text(snapshot.metrica_da_barra(&prefs, Provedor::Claude))
+                )
+            };
+            tray.set_title(Some(title))?;
+        }
 
         // Aplica a config do widget (criar/destruir/sempre-na-frente) em
         // Windows/Linux, reusando o config ja' lido acima.
@@ -4558,6 +4855,7 @@ fn status_das_contas(config_dir: &Path, provedor: Provedor, prefs: &contas::Pref
             let mut status = match provedor {
                 Provedor::Claude => claude_auth::status(&conta.arquivo),
                 Provedor::Codex => codex_auth::status(&conta.arquivo),
+                Provedor::Gemini => json!({ "connected": false }),
             };
             status["chave"] = json!(conta.chave);
             status["principal"] = json!(conta.principal);
@@ -4589,6 +4887,11 @@ fn get_sessao_auto_status(
     shared: State<'_, Arc<SharedState>>,
 ) -> SessaoAutoStatus {
     status_da_sessao_auto(&paths, &shared)
+}
+
+#[tauri::command]
+fn get_sessao_auto_gemini_status(shared: State<'_, Arc<SharedState>>) -> SessaoAutoStatus {
+    lock_sessao_auto_gemini(&shared).status.clone()
 }
 
 /// Remove uma conta ("Remover"): apaga as credenciais e as preferencias dela. Se
@@ -5309,6 +5612,7 @@ exit /b 1
             pending_update: Mutex::new(None),
             sessao_auto: Mutex::new(SessaoAutoState::default()),
             sessao_auto_codex: sessao_auto_codex::Estado::default(),
+            sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
         });
         // O gatilho do recurso: coleta bem-sucedida da conta do CLI sem janela de sessao.
         {
