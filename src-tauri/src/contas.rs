@@ -365,6 +365,7 @@ pub struct GeminiConfig {
     pub habilitado: bool,
     pub mostra_na_taskbar_windows: bool,
     pub mostra_no_widget: bool,
+    pub enviar_loki: bool,
     /// Grupo de cota do `agy usage --json`: `"gemini"` (padrao), `"terceiros"` ou `"maior"`.
     pub grupo: String,
     /// Caminho opcional do executavel `agy`. Vazio = descobrir automaticamente.
@@ -379,6 +380,7 @@ impl Default for GeminiConfig {
             habilitado: false,
             mostra_na_taskbar_windows: true,
             mostra_no_widget: false,
+            enviar_loki: false,
             grupo: crate::gemini_usage::GRUPO_GEMINI.to_string(),
             caminho_cli: String::new(),
             sessao_auto: crate::SessaoAutoConfig::default(),
@@ -542,8 +544,9 @@ pub fn definir_sessao_auto_codex(
     Ok(ajustes)
 }
 
-/// Grava os ajustes do provedor Gemini no `contas.json`, preservando `caminho_cli`
-/// (editavel so' a' mao no `contas.json`, mesmo padrao de Claude e Codex).
+/// Grava os ajustes do provedor Gemini no `contas.json`, preservando `enviar_loki`
+/// (gerenciado por `set_envio_provider`) e `caminho_cli` (editavel so' a' mao no
+/// `contas.json`, mesmo padrao de Claude e Codex).
 /// Devolve `(anterior, gravado)` de dentro da trava para quem chama detectar
 /// mudancas de grupo ou de reabertura automatica.
 pub fn definir_gemini(
@@ -553,6 +556,7 @@ pub fn definir_gemini(
     let _trava = trava();
     let mut prefs = ler_prefs_sem_trava(config_dir);
     let anterior = prefs.gemini();
+    ajustes.enviar_loki = anterior.enviar_loki;
     ajustes.caminho_cli = anterior.caminho_cli.clone();
     ajustes.grupo = crate::gemini_usage::normalize_grupo(&ajustes.grupo);
     ajustes.sessao_auto.caminho_cli.clear();
@@ -560,6 +564,16 @@ pub fn definir_gemini(
     prefs.gemini = Some(ajustes.clone());
     gravar_prefs_sem_trava(config_dir, &prefs)?;
     Ok((anterior, ajustes))
+}
+
+/// Liga ou desliga o envio ao Loki do provedor Gemini no `contas.json`.
+pub fn definir_gemini_envio(config_dir: &Path, enviar: bool) -> Result<(), String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    let mut gemini = prefs.gemini();
+    gemini.enviar_loki = enviar;
+    prefs.gemini = Some(gemini);
+    gravar_prefs_sem_trava(config_dir, &prefs)
 }
 
 /// Grava a conta escolhida (barra ou envio) no mapa por provedor que `mapa` aponta.
@@ -945,12 +959,11 @@ mod tests {
     }
 
     #[test]
-    fn definir_gemini_preserva_caminho_cli_e_normaliza_grupo() {
+    fn definir_gemini_preserva_enviar_loki_e_normaliza_grupo() {
         let dir = pasta("gemini");
+        definir_gemini_envio(&dir, true).unwrap();
         let mut prefs = ler_prefs(&dir);
-        let mut inicial = prefs.gemini();
-        inicial.caminho_cli = "C:\\agy\\agy.exe".to_string();
-        prefs.gemini = Some(inicial);
+        prefs.gemini.as_mut().unwrap().caminho_cli = "C:\\agy\\agy.exe".to_string();
         gravar_prefs_sem_trava(&dir, &prefs).unwrap();
 
         let (anterior, gravado) = definir_gemini(
@@ -959,6 +972,7 @@ mod tests {
                 habilitado: true,
                 mostra_na_taskbar_windows: true,
                 mostra_no_widget: true,
+                enviar_loki: false,
                 grupo: "3p".to_string(),
                 caminho_cli: String::new(),
                 sessao_auto: crate::SessaoAutoConfig::default(),
@@ -966,9 +980,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(anterior.grupo, "gemini");
+        assert!(gravado.enviar_loki);
         assert_eq!(gravado.grupo, "terceiros");
         assert_eq!(gravado.caminho_cli, "C:\\agy\\agy.exe");
         let lido = ler_prefs(&dir).gemini();
         assert_eq!(lido, gravado);
+
+        // Desligar o envio ao Loki preserva os demais ajustes do Gemini.
+        definir_gemini_envio(&dir, false).unwrap();
+        let apos_desligar = ler_prefs(&dir).gemini();
+        assert!(!apos_desligar.enviar_loki);
+        assert_eq!(apos_desligar.grupo, "terceiros");
+        assert_eq!(apos_desligar.caminho_cli, "C:\\agy\\agy.exe");
+
+        // Retrocompatibilidade: contas.json da 0.2.75 sem `enviarLoki` desserializa como false.
+        let dir_legado = pasta("gemini-legado");
+        fs::write(
+            dir_legado.join(ARQUIVO_PREFS),
+            r#"{"gemini":{"habilitado":true,"grupo":"maior"}}"#,
+        )
+        .unwrap();
+        let legado = ler_prefs(&dir_legado).gemini();
+        assert!(legado.habilitado);
+        assert_eq!(legado.grupo, "maior");
+        assert!(!legado.enviar_loki);
     }
 }

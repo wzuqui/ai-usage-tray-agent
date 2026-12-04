@@ -30,6 +30,11 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Gemini: opção "Enviar ao Loki" nas Configurações (aba Envio) e acompanhamento dos envios do Gemini na tela Envio de dados.
+
+## [0.2.75] - 2026-12-04
+
+### Adicionado
 - Gemini: acompanhamento da cota de 5h e semanal da assinatura Google AI Pro/Ultra via Antigravity CLI (`agy`), com exibição em Uso atual, Barra de tarefas, Widget, reabertura automática da sessão e aba própria nas Configurações.
 
 ## [0.2.74] - 2026-10-26

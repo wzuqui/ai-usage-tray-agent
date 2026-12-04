@@ -154,7 +154,9 @@ Payload interno:
 }
 ```
 
-O timestamp do Loki é enviado em nanossegundos no campo `values`.
+O timestamp do Loki é enviado em nanossegundos no campo `values`. Para o Gemini, o
+payload inclui também o campo `"grupo"` indicando qual cota acompanhada foi coletada
+(`"gemini"`, `"terceiros"` ou `"maior"`).
 
 Vai **uma conta por provedor** (um stream por provedor): a escolhida na aba **Envio** das
 Configurações ou, sem escolha, a principal. Uma conta sem limites de uso (ex.: Claude no
@@ -196,11 +198,11 @@ e na barra mesmo com o envio pausado/desabilitado. Traz:
   automático (mesmo padrão do "Atualizado há…" do "Uso atual"); some quando o
   envio está pausado ou sem provedor ativo.
 - **Estado atual** com um indicador "ao vivo" (ponto pulsante quando ativo) e o
-  **status de envio de cada provedor** (Claude/Codex: ativado/desativado; com duas
+  **status de envio de cada provedor** (Claude/Codex/Gemini: ativado/desativado; com duas
   contas no provedor, também qual delas está sendo enviada). Quando
   **nenhum** provedor está com "Enviar ao Loki" ativado, o indicador troca para
   **"Nenhum provedor enviando"** (em vez de "Envio ativo") e o histórico exibe um
-  lembrete para ativar Claude ou Codex em Configurações.
+  lembrete para ativar o envio em Configurações.
 - **Pausar/retomar envio** (geral): suspende só o envio ao Loki. Persistido em
   `config.json` (`envio.pausado`) e **sincronizado com o menu do tray** — pausar
   pelo tray reflete aqui e vice-versa.
@@ -210,7 +212,8 @@ e na barra mesmo com o envio pausado/desabilitado. Traz:
   sessão 5h, uso semanal 7d e o reset), com o **payload completo** disponível no
   tooltip da linha. Botão **Limpar** zera a lista.
 
-O liga/desliga do envio **por provedor** (`envio.claude`, `envio.codex`) fica nas
+O liga/desliga do envio **por provedor** (`envio.claude` e `envio.codex` no `config.json`,
+e `gemini.enviarLoki` no `contas.json`, desligado por padrão) fica nas
 **Configurações**, na aba **Envio** (opção "Enviar ao Loki" por provedor), junto com a
 escolha da **conta enviada** quando o provedor tem duas (`set_conta_enviada`, gravada no
 `contas.json`). Tudo em
@@ -320,8 +323,8 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
 - **Geral**: `intervaloSegundos` e **Iniciar com o sistema** (autostart) — o
   autostart não fica no `config.json`, é gerenciado pelo `tauri-plugin-autostart`.
 - **Envio**: `usuario` (Nome de exibição), `loki.url` e o **Enviar ao Loki** por
-  provedor (`envio.codex`, `envio.claude`, como interruptores) — avisa quando o
-  provedor está desativado ou sem credenciais, mas o interruptor segue operável. Com
+  provedor (`envio.codex`, `envio.claude` e Gemini, como interruptores) — avisa quando o
+  provedor está desativado ou sem credenciais/CLI, mas o interruptor segue operável. Com
   duas contas no provedor, o cartão dele lista as contas para escolher **qual é
   enviada** (padrão: a principal).
 - **Gemini**: `habilitado` (desligado por padrão), status de detecção do Antigravity CLI
@@ -825,11 +828,11 @@ Gemini:
 
 - A coleta e a reabertura automática usam a sessão ativa do **Antigravity CLI (`agy`)**
   instalado na máquina (1 conta, sem login OAuth paralelo no navegador)
-- Os ajustes do provedor (incluindo `caminhoCli` opcional e `sessaoAuto`) ficam em
+- Os ajustes do provedor (incluindo `enviarLoki`, `caminhoCli` opcional e `sessaoAuto`) ficam em
   `contas.json`; se uma versão anterior do app regravar o `contas.json`, o Gemini volta
   desligado (padrão seguro)
-- Ao trocar a **Cota acompanhada**, o histórico local de 5h é limpo; o Gemini não é
-  enviado ao Loki
+- Ao trocar a **Cota acompanhada**, o histórico local de 5h é limpo; no Loki, o stream
+  continua sob `ferramenta = "gemini"` com o campo `"grupo"` no payload JSON
 - A **reabertura automática** usa o modelo padrão do `agy` (sem fixar modelo no código) e
   registra o disparo no histórico de conversas do CLI; se um disparo concluir sem abrir a
   janela de 5h (ex.: modelo padrão de outra cota), novas tentativas são pausadas com aviso

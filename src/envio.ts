@@ -9,7 +9,7 @@
 // `set_envio_paused` e `clear_send_log`. O estado da pausa é sincronizado com o
 // menu do tray (mesma fonte no backend).
 import { invoke } from "@tauri-apps/api/core";
-import { ICON_CLAUDE, iconCodex, escapeHtml, pctText } from "./usage-format";
+import { iconProvider, escapeHtml, pctText } from "./usage-format";
 
 interface ProviderEnvio {
   habilitado: boolean;
@@ -27,6 +27,7 @@ interface SendPayload {
   uso_percentual_7d?: number | null;
   restante_percentual_7d?: number | null;
   reset_em_7d?: string | null;
+  grupo?: string;
 }
 interface SendLogEntry {
   timestamp: string;
@@ -42,6 +43,7 @@ interface EnvioState {
   lokiConfigurado: boolean;
   claude: ProviderEnvio;
   codex: ProviderEnvio;
+  gemini?: ProviderEnvio;
   log: SendLogEntry[];
 }
 
@@ -61,7 +63,8 @@ const isActive = (): boolean => !!el("view-envio")?.classList.contains("on");
 
 /// Nenhum provedor com "Enviar ao Loki" ativado: mesmo sem pausa, nada chega ao
 /// Loki. A tela sinaliza isso (badge, sub-texto e aviso no histórico).
-const noneSending = (): boolean => !!DATA && !DATA.claude.enviar && !DATA.codex.enviar;
+const noneSending = (): boolean =>
+  !!DATA && !DATA.claude.enviar && !DATA.codex.enviar && !DATA.gemini?.enviar;
 
 /// Hora exata local de um envio: "14:29:05" se for hoje, ou "22/06 14:29" senão.
 function fmtLogTime(iso: string): string {
@@ -77,10 +80,9 @@ function fmtLogTime(iso: string): string {
     : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-const iconFor = (ferramenta: string): string =>
-  ferramenta === "codex" ? iconCodex() : ICON_CLAUDE;
+const iconFor = (ferramenta: string): string => iconProvider(ferramenta);
 const nameFor = (ferramenta: string): string =>
-  ferramenta === "codex" ? "Codex" : "Claude";
+  ferramenta === "codex" ? "Codex" : ferramenta === "gemini" ? "Gemini" : "Claude";
 
 /// Resumo legível do payload enviado ao Loki, exibido sob a linha do envio. Mostra
 /// uso da sessão (5h), semanal (7d) e o reset; o `title` traz o payload cru (JSON),
@@ -138,7 +140,12 @@ function renderState(): void {
   const provState = (label: string, prov: ProviderEnvio): string =>
     `${label}: <span class="envio-prov-state ${prov.enviar ? "on" : "off"}">${prov.enviar ? "ativado" : "desativado"}</span>` +
     (prov.enviar && prov.conta ? ` <span class="envio-prov-conta">(${escapeHtml(prov.conta)})</span>` : "");
-  const provStatus = `${provState("Claude", DATA.claude)} · ${provState("Codex", DATA.codex)}`;
+  const provParts = [
+    provState("Claude", DATA.claude),
+    provState("Codex", DATA.codex),
+    ...(DATA.gemini ? [provState("Gemini", DATA.gemini)] : []),
+  ];
+  const provStatus = provParts.join(" · ");
   // Só renderiza a linha de descrição quando há texto (o estado ativo não a usa mais).
   const subHtml = sub ? `<div class="envio-sub">${sub}</div>` : "";
 
@@ -187,7 +194,7 @@ function renderLog(): void {
   if (!DATA) return;
   // Aviso fixo no topo do histórico quando nenhum provedor está enviando.
   const notice = noneSending()
-    ? '<div class="envio-none-note">⚠ Nenhum provedor habilitado para envio. Ative "Enviar ao Loki" no Claude ou no Codex em <strong>Configurações</strong> para que os envios voltem a acontecer.</div>'
+    ? '<div class="envio-none-note">⚠ Nenhum provedor habilitado para envio. Ative "Enviar ao Loki" em <strong>Configurações</strong> para que os envios voltem a acontecer.</div>'
     : "";
   if (!DATA.log.length) {
     el("envio-log").innerHTML = notice + '<div class="envio-empty">Nenhum envio registrado ainda.</div>';
