@@ -1341,6 +1341,7 @@ fn envio_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
     };
     let config = read_config(paths);
     let prefs = contas::ler_prefs(&paths.config_dir);
+    let gemini = prefs.gemini();
     json!({
         "paused": paused,
         "intervaloSegundos": config.intervalo_segundos,
@@ -1355,6 +1356,11 @@ fn envio_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
             "habilitado": config.providers.codex.habilitado,
             "enviar": config.envio.codex,
             "conta": rotulo_da_enviada(&paths.config_dir, &prefs, Provedor::Codex),
+        },
+        "gemini": {
+            "habilitado": gemini.habilitado,
+            "enviar": gemini.enviar_loki,
+            "conta": Value::Null,
         },
         "log": log,
     })
@@ -1406,9 +1412,10 @@ fn set_envio_paused(
     Ok(envio_value(paths.inner(), shared.inner()))
 }
 
-/// Liga/desliga o envio ao Loki de um provider ("claude" ou "codex"), persistindo
-/// em `config.envio`. A coleta do provider nao e' afetada (continua aparecendo no
-/// tray/barra/widget). Devolve o estado ja' atualizado.
+/// Liga/desliga o envio ao Loki de um provider ("claude", "codex" ou "gemini").
+/// Claude e Codex persistem em `config.envio`; o Gemini persiste em `contas.json`.
+/// A coleta do provider nao e' afetada (continua aparecendo no tray/barra/widget).
+/// Devolve o estado ja' atualizado.
 #[tauri::command]
 fn set_envio_provider(
     app: AppHandle,
@@ -1417,14 +1424,24 @@ fn set_envio_provider(
     ferramenta: String,
     enviar: bool,
 ) -> Result<Value, String> {
-    let mut config = read_config(paths.inner());
     match ferramenta.trim().to_ascii_lowercase().as_str() {
-        "claude" => config.envio.claude = enviar,
-        "codex" => config.envio.codex = enviar,
+        "claude" => {
+            let mut config = read_config(paths.inner());
+            config.envio.claude = enviar;
+            write_config(paths.inner(), &config)
+                .map_err(|error| format!("falha ao salvar config.json: {error}"))?;
+        }
+        "codex" => {
+            let mut config = read_config(paths.inner());
+            config.envio.codex = enviar;
+            write_config(paths.inner(), &config)
+                .map_err(|error| format!("falha ao salvar config.json: {error}"))?;
+        }
+        "gemini" => {
+            contas::definir_gemini_envio(&paths.config_dir, enviar)?;
+        }
         other => return Err(format!("provider desconhecido: {other}")),
     }
-    write_config(paths.inner(), &config)
-        .map_err(|error| format!("falha ao salvar config.json: {error}"))?;
     let _ = refresh_tray(&app, shared.inner());
     Ok(envio_value(paths.inner(), shared.inner()))
 }
@@ -2161,11 +2178,17 @@ fn alvos_da_coleta(config: &AppConfig, config_dir: &Path) -> Vec<Alvo> {
 /// (`escolhida`, ja' conferida contra as contas do ciclo) ou, sem escolha, a
 /// principal. Vai uma conta por provedor, entao o Loki continua recebendo um stream
 /// por provedor, como na versao anterior.
-fn envia_ao_loki(config: &AppConfig, alvo: &Alvo, pausado: bool, escolhida: Option<&str>) -> bool {
+fn envia_ao_loki(
+    config: &AppConfig,
+    prefs: &contas::Prefs,
+    alvo: &Alvo,
+    pausado: bool,
+    escolhida: Option<&str>,
+) -> bool {
     let provedor_ligado = match alvo.provedor {
         Provedor::Claude => config.envio.claude,
         Provedor::Codex => config.envio.codex,
-        Provedor::Gemini => false,
+        Provedor::Gemini => prefs.gemini().enviar_loki,
     };
     let e_a_enviada = escolhida.map_or(alvo.principal, |chave| chave == alvo.chave);
     !pausado && provedor_ligado && e_a_enviada
@@ -2223,21 +2246,25 @@ fn run_collection_cycle<R: Runtime>(
     // puras (client + config + arquivo da conta), sem tocar no estado compartilhado;
     // o processamento (snapshot, envio, log) acontece depois, em sequencia.
     let gemini_cfg = contas::ler_prefs(&paths.config_dir).gemini();
+    let grupo_gemini = gemini_usage::normalize_grupo(&gemini_cfg.grupo);
     let usuario_gemini = normalized_user(&config.usuario);
     let resultados: Vec<Result<UsageMetric, String>> = thread::scope(|scope| {
-        let (client, config, gemini_cfg, usuario_gemini) =
-            (&client, &config, &gemini_cfg, &usuario_gemini);
+        let (client, config, gemini_cfg, grupo_gemini, usuario_gemini) = (
+            &client,
+            &config,
+            &gemini_cfg,
+            &grupo_gemini,
+            &usuario_gemini,
+        );
         let handles: Vec<_> = alvos
             .iter()
             .map(|alvo| {
                 scope.spawn(move || match alvo.provedor {
                     Provedor::Claude => collect_claude_metric(client, config, &alvo.arquivo),
                     Provedor::Codex => collect_codex_metric(client, config, &alvo.arquivo),
-                    Provedor::Gemini => gemini_usage::collect(
-                        usuario_gemini,
-                        &gemini_cfg.grupo,
-                        &gemini_cfg.caminho_cli,
-                    ),
+                    Provedor::Gemini => {
+                        gemini_usage::collect(usuario_gemini, grupo_gemini, &gemini_cfg.caminho_cli)
+                    }
                 })
             })
             .collect();
@@ -2262,11 +2289,16 @@ fn run_collection_cycle<R: Runtime>(
         // rodava, descarta o resultado antigo para nao enviar ao Loki nem misturar o grafico.
         if alvo.provedor == Provedor::Gemini {
             let atual = prefs.gemini();
-            if !atual.habilitado || atual.grupo != gemini_cfg.grupo {
+            if !atual.habilitado || gemini_usage::normalize_grupo(&atual.grupo) != grupo_gemini {
                 continue;
             }
         }
         let escolhida = enviada_escolhida(&prefs, &alvos, alvo.provedor);
+        let grupo_loki = if alvo.provedor == Provedor::Gemini {
+            Some(grupo_gemini.as_str())
+        } else {
+            None
+        };
         had_error |= handle_collected(
             app,
             paths,
@@ -2275,7 +2307,8 @@ fn run_collection_cycle<R: Runtime>(
             &config,
             alvo,
             result,
-            envia_ao_loki(&config, alvo, paused, escolhida),
+            envia_ao_loki(&config, &prefs, alvo, paused, escolhida),
+            grupo_loki,
         );
     }
 
@@ -3214,6 +3247,7 @@ fn handle_collected<R: Runtime>(
     alvo: &Alvo,
     result: Result<UsageMetric, String>,
     send_allowed: bool,
+    grupo_loki: Option<&str>,
 ) -> bool {
     let ferramenta = alvo.provedor.chave();
     match result {
@@ -3225,7 +3259,7 @@ fn handle_collected<R: Runtime>(
             if !send_allowed || metric.status == STATUS_SEM_LIMITES {
                 return false;
             }
-            match send_metric_to_loki(client, config, &metric) {
+            match send_metric_to_loki(client, config, &metric, grupo_loki) {
                 Ok(body) => {
                     let _ = append_log_line(
                         paths,
@@ -3531,6 +3565,7 @@ fn send_metric_to_loki(
     client: &Client,
     config: &AppConfig,
     metric: &UsageMetric,
+    grupo: Option<&str>,
 ) -> Result<Value, String> {
     if config.loki.url.trim().is_empty() {
         return Err("URL do Loki nao configurada.".to_string());
@@ -3562,6 +3597,9 @@ fn send_metric_to_loki(
     }
     if let Some(value) = &metric.reset_em_7d {
         body["reset_em_7d"] = Value::String(value.clone());
+    }
+    if let Some(value) = grupo {
+        body["grupo"] = Value::String(value.to_string());
     }
 
     let payload = json!({
@@ -5225,17 +5263,48 @@ mod tests {
         };
         let (principal, outra) = (alvo("claude:a", true), alvo("claude:b", false));
         let config = AppConfig::default();
+        let prefs_padrao = contas::Prefs::default();
         // Sem escolha: so' a principal.
-        assert!(envia_ao_loki(&config, &principal, false, None));
-        assert!(!envia_ao_loki(&config, &outra, false, None));
+        assert!(envia_ao_loki(
+            &config,
+            &prefs_padrao,
+            &principal,
+            false,
+            None
+        ));
+        assert!(!envia_ao_loki(&config, &prefs_padrao, &outra, false, None));
         // Com a outra escolhida na aba Envio: so' ela, e a principal deixa de ir.
-        assert!(envia_ao_loki(&config, &outra, false, Some("claude:b")));
-        assert!(!envia_ao_loki(&config, &principal, false, Some("claude:b")));
+        assert!(envia_ao_loki(
+            &config,
+            &prefs_padrao,
+            &outra,
+            false,
+            Some("claude:b")
+        ));
+        assert!(!envia_ao_loki(
+            &config,
+            &prefs_padrao,
+            &principal,
+            false,
+            Some("claude:b")
+        ));
         // Pausa geral ou o envio do provedor desligado seguram tudo.
-        assert!(!envia_ao_loki(&config, &principal, true, None));
+        assert!(!envia_ao_loki(
+            &config,
+            &prefs_padrao,
+            &principal,
+            true,
+            None
+        ));
         let mut sem_claude = AppConfig::default();
         sem_claude.envio.claude = false;
-        assert!(!envia_ao_loki(&sem_claude, &principal, false, None));
+        assert!(!envia_ao_loki(
+            &sem_claude,
+            &prefs_padrao,
+            &principal,
+            false,
+            None
+        ));
         // A escolhida que nao esta' mais entre as contas do ciclo nao vale.
         let mut prefs = contas::Prefs::default();
         prefs
@@ -5245,6 +5314,20 @@ mod tests {
             enviada_escolhida(&prefs, &[principal], Provedor::Claude),
             None
         );
+        // Gemini: nasce desligado em contas.json; so' vai ao Loki com enviar_loki = true e sem pausa.
+        let gemini = Alvo {
+            provedor: Provedor::Gemini,
+            chave: "gemini".to_string(),
+            arquivo: PathBuf::new(),
+            principal: true,
+        };
+        assert!(!envia_ao_loki(&config, &prefs_padrao, &gemini, false, None));
+        let mut prefs_gemini = contas::Prefs::default();
+        let mut g = prefs_gemini.gemini();
+        g.enviar_loki = true;
+        prefs_gemini.gemini = Some(g);
+        assert!(envia_ao_loki(&config, &prefs_gemini, &gemini, false, None));
+        assert!(!envia_ao_loki(&config, &prefs_gemini, &gemini, true, None));
     }
 
     #[test]
