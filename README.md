@@ -11,7 +11,7 @@ O projeto foi feito com:
 ## O que ele faz
 
 - Inicia no tray sem abrir janela principal para o usuário
-- Tem uma janela nativa (webview) com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**, **Configurações** e **Sobre** (versão, atualização e novidades)
+- Tem uma janela nativa (webview) com **Uso atual**, **Resets**, **Envio de dados**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**, **Configurações** e **Sobre** (versão, atualização e novidades)
 - Coleta uso do Codex, do Claude e do Gemini (via Antigravity CLI `agy`) em intervalo configurável
 - Aceita **até duas contas por provedor** (ex.: trabalho e pessoal), cada uma com
   seu apelido
@@ -32,7 +32,7 @@ Funcional, com:
 - Coleta real do Claude com login pelo navegador (captura a sessão da claude.ai)
 - Coleta real do Gemini (Google AI Pro/Ultra) via Antigravity CLI (`agy usage --json`)
 - Envio para Loki sem `tenant` e sem `basic auth`
-- Janela do app com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**,
+- Janela do app com **Uso atual**, **Resets**, **Envio de dados**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**,
   **Configurações** (com abas e **auto-save**) e **Sobre** (versão, atualização e novidades)
 - Widget na barra de tarefas (Windows) e **widget flutuante na área de trabalho**
 - Empacotamento pronto:
@@ -179,7 +179,7 @@ Itens do menu:
 > itens do tray; são editadas nas **Configurações** do app (abas Barra de
 > tarefas e Geral).
 
-## Janela do app (Envio de dados, Uso atual, Dashboard Claude, Dashboard Codex, Dashboard Gemini, Configurações e Sobre)
+## Janela do app (Uso atual, Resets, Envio de dados, Dashboard Claude, Dashboard Codex, Dashboard Gemini, Configurações e Sobre)
 
 A interface é uma janela nativa (webview do Tauri), aberta pelo clique esquerdo
 no tray ou pelo item **Abrir**. Não usa navegador nem servidor HTTP local: o
@@ -270,7 +270,11 @@ No cabeçalho da página, uma pílula reúne dois controles:
   `providers.ordem` do `config.json` (via `set_contas_ordem`), e vale também para o
   **widget** e a **barra de tarefas**.
 
-Os dados vêm do comando `get_usage` (lê o mesmo snapshot do tray/barra, sem rede).
+Os dados vêm do comando `get_usage` (lê o mesmo snapshot do tray/barra, sem rede). Quando uma conta tem resets bônus disponíveis, um chip discreto aparece no cabeçalho do card e leva à tela **Resets**.
+
+### Resets
+
+Visão **somente leitura** dos resets bônus (*banked / promocionais*) disponíveis nas contas conectadas (hoje coletados do Codex em `chatgpt.com/backend-api/wham/rate-limit-reset-credits`, com estrutura pronta para novos provedores). Exibe apenas provedores e contas que possuem resets ativos, ordenados pelo vencimento mais próximo, com contagem regressiva ao vivo e destaque visual quando próximo de expirar; o item **Resets** na barra lateral mostra um badge numérico enquanto houver resets disponíveis. Os dados vêm do comando `get_resets` (cache em memória, sem rede).
 
 ### Dashboard Claude
 
@@ -370,6 +374,7 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
   restante ou hora/data exata) e `janelas` (quais janelas exibir). A barra mostra
   **uma conta por provedor**: com duas, o cartão do provedor lista as contas para
   escolher qual (padrão: a principal).
+- **Notificações**: controla os alertas nativos do sistema para resets bônus (Windows via `tauri-plugin-notification` e Linux via `notify-rust` com `SuppressSound`) — ligar/desligar geral, avisar ao receber novo reset, avisar antes de vencer (1 a 30 dias, padrão 5), lembrete final 24h antes, som configurável e botão **Testar notificação** (`testar_notificacao_reset`). As preferências e a deduplicação ficam em `contas.json` (sem alterar `config.json`).
 - **Widget**: exibe o widget da área de trabalho — aparece quando ao menos um
   provedor está marcado (`mostraClaude`/`mostraCodex` ou Gemini) — e configura o que ele
   mostra: `sempreNaFrente`, `modo` (Completo, Mínimo ou Anel duplo, escolhido por
@@ -687,7 +692,7 @@ externo), ligado pela aba **Servidor** das Configurações (ou por `servidor` no
 - **Mesma interface**: o servidor entrega a **mesma SPA** da janela nativa; o
   frontend detecta que está no navegador e troca o IPC do Tauri por `fetch`
   (`src/ipc.ts`).
-- **Somente leitura**: expõe apenas **Uso atual**, **Dashboard Claude**,
+- **Somente leitura**: expõe apenas **Uso atual**, **Resets**, **Dashboard Claude**,
   **Dashboard Codex** e **Dashboard Gemini**. As telas de **Envio** e **Configurações** e as credenciais
   (cookie do Claude, token do Codex) **não** ficam acessíveis — o backend recusa
   qualquer comando fora dessa lista.

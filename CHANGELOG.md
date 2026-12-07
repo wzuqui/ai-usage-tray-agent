@@ -30,6 +30,12 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Resets: nova tela somente leitura (com badge na sidebar e chip nos cards de Uso atual) para acompanhar resets bônus disponíveis nas contas, ordenados pelo vencimento mais próximo.
+- Notificações: alertas nativos do sistema (Windows e Linux) ao receber novos resets bônus e antes do vencimento (antecedência configurável, lembrete final de 24h, som configurável e botão de teste na aba Configurações → Notificações).
+
+## [0.2.77] - 2026-12-09
+
+### Adicionado
 - Gemini: novo **Dashboard Gemini** com Visão Geral (cards e heatmap), Modelos (gráfico empilhado e legenda) e Ferramentas (ranking), lendo os transcripts locais do Antigravity CLI (`agy`) e disponível também pelo servidor HTTP.
 - Claude e Gemini: botão "Enviar teste" na reabertura automática da sessão, seguindo o padrão do Codex, e limpeza automática da conversa "Oi" criada no Gemini.
 - Grafana: painéis de uso atual do Gemini (5h e 7d) no dashboard de exemplo.

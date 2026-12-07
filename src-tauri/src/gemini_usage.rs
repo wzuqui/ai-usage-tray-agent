@@ -441,6 +441,7 @@ pub(crate) fn parse_usage_json(
             restante_percentual_7d: None,
             reset_em_7d: None,
             leitura_codex: None,
+            resets_disponiveis_codex: None,
         });
     }
 
@@ -509,6 +510,7 @@ pub(crate) fn parse_usage_json(
             restante_percentual_7d: None,
             reset_em_7d: None,
             leitura_codex: None,
+            resets_disponiveis_codex: None,
         });
     }
 
@@ -525,6 +527,7 @@ pub(crate) fn parse_usage_json(
         restante_percentual_7d,
         reset_em_7d,
         leitura_codex: None,
+        resets_disponiveis_codex: None,
     })
 }
 

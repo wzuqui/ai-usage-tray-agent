@@ -6,10 +6,11 @@
 //
 // `usage.ts` importa este módulo dentro de `if (import.meta.env.DEV)`; no build de
 // release a condição é falsa, o Vite descarta o ramo e o módulo nem entra no pacote.
+import type { ResetsSnapshot } from "./resets";
 import type { ContaUso, HistPoint, Usage } from "./usage";
 import type { UsageMetric } from "./usage-format";
 
-type Cenario = "" | "uma" | "janelas" | "erro" | "semanal" | "coletando" | "email";
+type Cenario = "" | "uma" | "janelas" | "erro" | "semanal" | "coletando" | "email" | "resets" | "resets2";
 
 const CENARIOS: [Cenario, string][] = [
   ["", "Simular: desligado"],
@@ -19,6 +20,8 @@ const CENARIOS: [Cenario, string][] = [
   ["semanal", "Simular: só semanal"],
   ["coletando", "Simular: coletando"],
   ["email", "Simular: e-mail longo"],
+  ["resets", "Simular: resets"],
+  ["resets2", "Simular: resets (2 contas)"],
 ];
 
 /// O cenário sobrevive ao recarregar da janela (o HMR recarrega a página inteira ao
@@ -39,6 +42,8 @@ let inicio = Date.now();
 
 const iso = (ms: number): string => new Date(inicio + ms).toISOString();
 const MIN = 60_000;
+const HORA = 60 * MIN;
+const DIA = 24 * HORA;
 
 /// Histórico da última hora, subindo de `de` a `ate` com uma ondulação leve.
 function serie(de: number, ate: number): HistPoint[] {
@@ -104,10 +109,91 @@ export function aplica(dados: Usage): Usage {
   const provedores = reais.length ? reais : (["claude", "codex"] as const);
   const contas = provedores.flatMap((p) => {
     const principal = conta(p, "trabalho", "Trabalho (sim.)", true, metrica(p, 34, 58), serie(20, 34), serie(55, 58));
-    // "Uma conta": só a principal de cada provedor, o card sem as setas.
-    return cenario === "uma" ? [principal] : [principal, secundaria(p)];
+    // "Uma conta" e "Resets": só a principal de cada provedor (card limpo, sem coluna lateral).
+    if (cenario === "uma") return [principal];
+    if (cenario === "resets") {
+      if (p === "codex") {
+        principal.resetsDisponiveis = 2;
+        principal.proximoResetExpiraEm = iso(11 * HORA);
+      } else if (p === "claude") {
+        principal.resetsDisponiveis = 1;
+        principal.proximoResetExpiraEm = iso(4 * DIA + 3 * HORA);
+      }
+      return [principal];
+    }
+    if (cenario === "resets2") {
+      const sec = secundaria(p);
+      if (p === "codex") {
+        principal.resetsDisponiveis = 1;
+        principal.proximoResetExpiraEm = iso(11 * HORA);
+        sec.resetsDisponiveis = 1;
+        sec.proximoResetExpiraEm = iso(22 * DIA + 6 * HORA);
+      } else if (p === "claude") {
+        // Principal sem reset e secundária com reset para ver o chip surgir/sumir na troca.
+        principal.resetsDisponiveis = 0;
+        principal.proximoResetExpiraEm = null;
+        sec.resetsDisponiveis = 1;
+        sec.proximoResetExpiraEm = iso(4 * DIA + 3 * HORA);
+      }
+      return [principal, sec];
+    }
+    return [principal, secundaria(p)];
   });
-  return { ...dados, contas };
+  const totalResetsDisponiveis =
+    cenario === "resets" || cenario === "resets2"
+      ? contas.reduce((soma, c) => soma + (c.resetsDisponiveis ?? 0), 0)
+      : dados.totalResetsDisponiveis;
+  return { ...dados, contas, totalResetsDisponiveis };
+}
+
+/// Snapshot simulado para a tela "Resets" quando um cenário de resets está ativo.
+/// Cobre os 3 estados visuais: urgente (< 24h), aviso (<= 5d) e normal (> 5d).
+export function aplicaResets(dados: ResetsSnapshot): ResetsSnapshot {
+  if (cenario !== "resets" && cenario !== "resets2") return dados;
+  const resets = [
+    {
+      id: "sim-reset-urgente",
+      provedor: "codex",
+      chaveConta: "codex:sim-trabalho",
+      rotuloConta: "Trabalho (sim.)",
+      titulo: "Redefinição completa (semanal + 5 h)",
+      descricao: "Agradecemos por usar o Codex! Você recebeu uma redefinição gratuita do limite de taxa.",
+      tipo: "codex_rate_limits",
+      status: "available",
+      concedidoEm: iso(-29 * DIA),
+      expiraEm: iso(11 * HORA),
+    },
+    {
+      id: "sim-reset-aviso",
+      provedor: "claude",
+      chaveConta: "claude:sim-pessoal",
+      rotuloConta: "Pessoal (sim.)",
+      titulo: "Limit reset gratuito",
+      descricao: "Crédito promocional de redefinição dos limites de uso da conta.",
+      tipo: "limit_reset",
+      status: "available",
+      concedidoEm: iso(-26 * DIA),
+      expiraEm: iso(4 * DIA + 3 * HORA),
+    },
+    {
+      id: "sim-reset-normal",
+      provedor: "codex",
+      chaveConta: "codex:sim-pessoal",
+      rotuloConta: "Pessoal (sim.)",
+      titulo: "Redefinição completa (semanal + 5 h)",
+      descricao: "Agradecemos por usar o Codex! Você recebeu uma redefinição gratuita do limite de taxa.",
+      tipo: "codex_rate_limits",
+      status: "available",
+      concedidoEm: iso(-8 * DIA),
+      expiraEm: iso(22 * DIA + 6 * HORA),
+    },
+  ];
+  return {
+    atualizadoEm: iso(0),
+    diasAviso: dados.diasAviso || 5,
+    totalDisponiveis: resets.length,
+    resets,
+  };
 }
 
 /// Põe o seletor de cenário no cabeçalho da tela, antes do "Reordenar". O estilo
@@ -129,6 +215,7 @@ export function montaSeletor(aoMudar: () => void): void {
       // sem storage: o cenário vale até recarregar a janela
     }
     aoMudar();
+    window.dispatchEvent(new Event("aiusage:sim-changed"));
   };
   const divisor = document.createElement("span");
   divisor.className = "usage-divider";

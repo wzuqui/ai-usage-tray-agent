@@ -7,6 +7,7 @@
 // cada poucos segundos (não há mais botão de atualização manual).
 import { invoke, isTauri } from "./ipc";
 import { placeFixed } from "./chart-utils";
+import { fmtExpiryRemaining, updateResetsBadge } from "./resets";
 import {
   barColor,
   escapeHtml,
@@ -44,6 +45,8 @@ export interface ContaUso {
   habilitado: boolean;
   metric: UsageMetric | null;
   history: ProviderHistory;
+  resetsDisponiveis?: number;
+  proximoResetExpiraEm?: string | null;
 }
 
 export interface Usage {
@@ -53,6 +56,7 @@ export interface Usage {
   chartEnabled?: boolean;
   /// Mostrar o aviso de perda de dados ao desabilitar. Ausente = tratar como true.
   chartWarnOnDisable?: boolean;
+  totalResetsDisponiveis?: number;
   /// Cards já na ordem de exibição (a ordem salva vem aplicada pelo backend).
   contas: ContaUso[];
 }
@@ -377,11 +381,26 @@ function resumoConta(prov: ContaUso): string {
 /// com a coluna larga e a forma completa; a outra, com a estreita e o resumo.
 /// Trocar de conta só inverte as larguras (ver `trocaConta`). O ícone do cabeçalho
 /// é o do provedor (Claude = spark; Codex = logo do Codex).
+/// Chip discreto exibido no cabeçalho do card quando a conta possui resets bônus
+/// disponíveis. Clicar navega para a tela "Resets" (somente leitura).
+function chipResets(c: ContaUso): string {
+  const n = c.resetsDisponiveis ?? 0;
+  if (n <= 0) return "";
+  const label = n === 1 ? "1 reset" : `${n} resets`;
+  let prazo = "";
+  if (c.proximoResetExpiraEm) {
+    const exp = fmtExpiryRemaining(c.proximoResetExpiraEm);
+    prazo = exp.ms <= 0 ? " · expirado" : ` · ${exp.text}`;
+  }
+  return `<button type="button" class="ureset-chip" title="Ver resets disponíveis">${escapeHtml(label + prazo)}</button>`;
+}
+
 function renderCard(g: Grupo): string {
   const atual = contaAtual(g);
   const corpo = corpoConta(atual);
   const label = NOMES[g.provedor];
   const icon = iconProvider(g.provedor);
+  const chip = chipResets(atual);
   // No modo reordenar, o card fica arrastável e ganha uma alça no cabeçalho.
   const grip = reordering ? '<span class="uprov-grip" aria-hidden="true">⠿</span>' : "";
   let conteudo = corpo.html;
@@ -402,7 +421,7 @@ function renderCard(g: Grupo): string {
   return `<div class="uprov${corpo.estado ? " " + corpo.estado : ""}" data-provedor="${g.provedor}"${reordering ? ' draggable="true"' : ""}>
     <div class="uprov-head">
       <div class="uprov-name">${grip}${icon} ${label}</div>
-      <div class="uprov-meta"><span class="uprov-selo">${corpo.selo}</span>${seletorConta(g, atual)}</div>
+      <div class="uprov-meta"><span class="ureset-slot">${chip}</span><span class="uprov-selo">${corpo.selo}</span>${seletorConta(g, atual)}</div>
     </div>
     <div class="uprov-corpo">${conteudo}</div>
   </div>`;
@@ -463,6 +482,8 @@ function trocaConta(card: HTMLElement, dir: -1 | 1): void {
   // Cabeçalho: estado do card, selo, rótulo e quais setas valem.
   card.classList.remove("error", "disabled");
   if (corpo.estado) card.classList.add(corpo.estado);
+  const resetSlot = card.querySelector<HTMLElement>(".ureset-slot");
+  if (resetSlot) resetSlot.innerHTML = chipResets(nova);
   (card.querySelector(".uprov-selo") as HTMLElement).innerHTML = corpo.selo;
   const rotulos = [...card.querySelectorAll<HTMLElement>(".uprov-conta[data-conta]")];
   const rotuloSai = rotulos.find((r) => r.classList.contains("on")) ?? null;
@@ -557,9 +578,9 @@ function signature(d: Usage): string {
     x ? `${x.coletado_em}|${x.uso_percentual ?? ""}|${x.uso_percentual_7d ?? ""}|${x.status}|${x.erro ?? ""}` : "none";
   const h = (s?: HistPoint[]): string => (s && s.length ? `${s.length}:${s[s.length - 1].t}` : "0");
   return [
-    d.paused, d.chartEnabled !== false, reordering,
+    d.paused, d.chartEnabled !== false, reordering, d.totalResetsDisponiveis ?? 0,
     ...d.contas.map((c) =>
-      [c.chave, c.rotulo ?? "", c.habilitado, m(c.metric), h(c.history?.session), h(c.history?.weekly)].join("|")),
+      [c.chave, c.rotulo ?? "", c.habilitado, m(c.metric), h(c.history?.session), h(c.history?.weekly), c.resetsDisponiveis ?? 0, c.proximoResetExpiraEm ?? ""].join("|")),
   ].join("~");
 }
 
@@ -622,6 +643,7 @@ function aplicaGrafico(): void {
 
 function render(): void {
   if (!DATA) return;
+  updateResetsBadge(DATA.totalResetsDisponiveis ?? 0);
   // Sincroniza o toggle do cabeçalho com o estado atual (antes da guarda, para
   // refletir mudanças de config feitas por fora também).
   const cb = document.getElementById("usage-chart-toggle") as HTMLInputElement | null;
@@ -840,7 +862,12 @@ export function initUsage(): void {
   // Setas "‹ Apelido ›" do cabeçalho: alternam a conta do card. Valem também no
   // navegador, onde o reordenar não existe.
   el("usage-cards").addEventListener("click", (e) => {
-    const seta = (e.target as HTMLElement).closest<HTMLElement>(".uconta-seta");
+    const target = e.target as HTMLElement;
+    if (target.closest(".ureset-chip")) {
+      window.dispatchEvent(new CustomEvent("aiusage:navigate", { detail: "resets" }));
+      return;
+    }
+    const seta = target.closest<HTMLElement>(".uconta-seta");
     const card = seta?.closest<HTMLElement>(".uprov");
     if (seta && card) trocaConta(card, seta.dataset.dir === "-1" ? -1 : 1);
   });

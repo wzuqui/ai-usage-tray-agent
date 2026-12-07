@@ -355,6 +355,65 @@ pub struct Prefs {
     /// anterior (ver `config_json_mantem_o_formato_da_versao_anterior`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gemini: Option<GeminiConfig>,
+    /// Preferencias de notificacao para resets bonus (banked/promocionais).
+    /// Mora em `contas.json` para manter `config.json` compativel com versoes
+    /// anteriores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notificacoes_resets: Option<NotificacoesResetsConfig>,
+    /// Estado de deduplicacao das notificacoes de resets bonus ja enviadas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_notif_estado: Option<ResetsNotifEstado>,
+}
+
+/// Preferencias do usuario para notificacoes de resets bonus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificacoesResetsConfig {
+    /// Interruptor geral das notificacoes de resets bonus.
+    pub habilitado: bool,
+    /// Avisar assim que um novo reset bonus aparecer na conta.
+    pub ao_receber: bool,
+    /// Avisar quando faltar `dias_antes_vencer` dias ou menos para expirar.
+    pub antes_de_vencer: bool,
+    /// Antecedencia do aviso de vencimento, em dias (1..=30; padrao 5).
+    pub dias_antes_vencer: u32,
+    /// Lembrete final quando faltar 24 horas ou menos para expirar.
+    pub lembrete_24h: bool,
+    /// Tocar som do sistema junto com a notificacao.
+    pub som: bool,
+}
+
+impl Default for NotificacoesResetsConfig {
+    fn default() -> Self {
+        Self {
+            habilitado: true,
+            ao_receber: true,
+            antes_de_vencer: true,
+            dias_antes_vencer: 5,
+            lembrete_24h: true,
+            som: true,
+        }
+    }
+}
+
+impl NotificacoesResetsConfig {
+    pub fn normalizar(&mut self) {
+        self.dias_antes_vencer = self.dias_antes_vencer.clamp(1, 30);
+    }
+}
+
+/// Estado persistido de deduplicacao das notificacoes de resets bonus.
+/// Evita repetir alertas ja enviados ao reiniciar o app ou o computador.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ResetsNotifEstado {
+    /// Chaves de contas cujo primeiro scan ja foi concluido (semeia resets
+    /// pre-existentes sem disparar "novo reset" no primeiro boot).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contas_inicializadas: Vec<String>,
+    /// Marcos ja disparados no formato `"<chave_conta>|<reset_id>|<marco>"`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enviados: Vec<String>,
 }
 
 /// Configuracoes do provedor Gemini (coleta via Antigravity CLI).
@@ -448,6 +507,18 @@ impl Prefs {
     /// Ajustes do provedor Gemini (padrao: desligado).
     pub fn gemini(&self) -> GeminiConfig {
         self.gemini.clone().unwrap_or_default()
+    }
+
+    /// Preferencias de notificacao de resets bonus (normalizadas).
+    pub fn notificacoes_resets(&self) -> NotificacoesResetsConfig {
+        let mut cfg = self.notificacoes_resets.clone().unwrap_or_default();
+        cfg.normalizar();
+        cfg
+    }
+
+    /// Estado de deduplicacao das notificacoes de resets bonus.
+    pub fn resets_notif_estado(&self) -> ResetsNotifEstado {
+        self.resets_notif_estado.clone().unwrap_or_default()
     }
 }
 
@@ -574,6 +645,39 @@ pub fn definir_gemini_envio(config_dir: &Path, enviar: bool) -> Result<(), Strin
     gemini.enviar_loki = enviar;
     prefs.gemini = Some(gemini);
     gravar_prefs_sem_trava(config_dir, &prefs)
+}
+
+/// Grava as preferencias de notificacao de resets bonus em `contas.json`.
+pub fn definir_notificacoes_resets(
+    config_dir: &Path,
+    mut ajustes: NotificacoesResetsConfig,
+) -> Result<NotificacoesResetsConfig, String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    ajustes.normalizar();
+    prefs.notificacoes_resets = Some(ajustes.clone());
+    gravar_prefs_sem_trava(config_dir, &prefs)?;
+    Ok(ajustes)
+}
+
+/// Atualiza o estado de deduplicacao das notificacoes de resets bonus dentro da
+/// trava de `contas.json`, passando tambem as `Prefs` recem-lidas sob a trava
+/// para evitar preferencias/apelidos defasados. So' regrava o arquivo se o
+/// estado realmente mudou.
+pub fn atualizar_resets_notif_estado<F, R>(config_dir: &Path, f: F) -> Result<R, String>
+where
+    F: FnOnce(&Prefs, &mut ResetsNotifEstado) -> R,
+{
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    let anterior = prefs.resets_notif_estado();
+    let mut atual = anterior.clone();
+    let retorno = f(&prefs, &mut atual);
+    if atual != anterior {
+        prefs.resets_notif_estado = Some(atual);
+        gravar_prefs_sem_trava(config_dir, &prefs)?;
+    }
+    Ok(retorno)
 }
 
 /// Grava a conta escolhida (barra ou envio) no mapa por provedor que `mapa` aponta.
