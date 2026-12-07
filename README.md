@@ -11,7 +11,7 @@ O projeto foi feito com:
 ## O que ele faz
 
 - Inicia no tray sem abrir janela principal para o usuário
-- Tem uma janela nativa (webview) com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Configurações** e **Sobre** (versão, atualização e novidades)
+- Tem uma janela nativa (webview) com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**, **Configurações** e **Sobre** (versão, atualização e novidades)
 - Coleta uso do Codex, do Claude e do Gemini (via Antigravity CLI `agy`) em intervalo configurável
 - Aceita **até duas contas por provedor** (ex.: trabalho e pessoal), cada uma com
   seu apelido
@@ -32,7 +32,7 @@ Funcional, com:
 - Coleta real do Claude com login pelo navegador (captura a sessão da claude.ai)
 - Coleta real do Gemini (Google AI Pro/Ultra) via Antigravity CLI (`agy usage --json`)
 - Envio para Loki sem `tenant` e sem `basic auth`
-- Janela do app com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**,
+- Janela do app com **Envio de dados**, **Uso atual**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**,
   **Configurações** (com abas e **auto-save**) e **Sobre** (versão, atualização e novidades)
 - Widget na barra de tarefas (Windows) e **widget flutuante na área de trabalho**
 - Empacotamento pronto:
@@ -179,7 +179,7 @@ Itens do menu:
 > itens do tray; são editadas nas **Configurações** do app (abas Barra de
 > tarefas e Geral).
 
-## Janela do app (Envio de dados, Uso atual, Dashboard Claude, Dashboard Codex, Configurações e Sobre)
+## Janela do app (Envio de dados, Uso atual, Dashboard Claude, Dashboard Codex, Dashboard Gemini, Configurações e Sobre)
 
 A interface é uma janela nativa (webview do Tauri), aberta pelo clique esquerdo
 no tray ou pelo item **Abrir**. Não usa navegador nem servidor HTTP local: o
@@ -315,6 +315,18 @@ Os dados vêm do comando `get_codex_stats` (que faz a chamada de rede no backend
 Rust e devolve também as contas do seletor). A unidade é percentual de uso diário (não
 tokens absolutos).
 
+### Dashboard Gemini
+
+Mostra o **histórico local de uso do Gemini (Antigravity CLI / `agy`)**, no mesmo estilo da
+Dashboard Claude. Os dados vêm dos transcripts gravados localmente em
+`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` pelo comando
+`get_gemini_stats` (com cache por arquivo no backend Rust, também disponível no servidor HTTP). Traz:
+
+- **Visão Geral**: cards de resumo (sessões, mensagens, tokens, dias ativos, sequência atual, maior sequência, horário de pico e modelo favorito) e heatmap diário.
+- **Modelos**: gráfico empilhado de tokens por dia e por modelo, com legenda (`in · out` e %).
+- **Ferramentas**: ranking das ferramentas mais usadas no período.
+- Seletor de período **30d/7d** ou **personalizado**.
+
 ### Configurações
 
 Formulário com **abas** que cobre **todas as opções do `config.json`** (mais o
@@ -330,7 +342,7 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
 - **Gemini**: `habilitado` (desligado por padrão), status de detecção do Antigravity CLI
   (`agy`), **Cota acompanhada** (`Modelos Gemini`, `Claude e GPT (no Antigravity)` ou
   `Maior uso entre as duas`) e **Reabertura automática da sessão** (`Assim que expira` ou
-  `Em horários fixos`, via `agy -p "Oi"` com esforço baixo e sem slash commands). Os
+  `Em horários fixos`, via `agy --output-format json --effort low --disable-slash-commands -p "Oi"` com botão **Enviar teste** e limpeza automática da conversa criada via `agy conversations clean`). Os
   ajustes do Gemini — incluindo o `caminhoCli` opcional para instalações fora do PATH —
   ficam em `contas.json` para manter `config.json` compatível com versões anteriores.
 - **Codex** e **Claude**: `habilitado` (interruptor de destaque com o logo) e a **lista
@@ -675,8 +687,8 @@ externo), ligado pela aba **Servidor** das Configurações (ou por `servidor` no
 - **Mesma interface**: o servidor entrega a **mesma SPA** da janela nativa; o
   frontend detecta que está no navegador e troca o IPC do Tauri por `fetch`
   (`src/ipc.ts`).
-- **Somente leitura**: expõe apenas **Uso atual**, **Dashboard Claude** e
-  **Dashboard Codex**. As telas de **Envio** e **Configurações** e as credenciais
+- **Somente leitura**: expõe apenas **Uso atual**, **Dashboard Claude**,
+  **Dashboard Codex** e **Dashboard Gemini**. As telas de **Envio** e **Configurações** e as credenciais
   (cookie do Claude, token do Codex) **não** ficam acessíveis — o backend recusa
   qualquer comando fora dessa lista.
 - **Acesso por PIN**: ao abrir, o navegador pede um **PIN** (tela de login →
@@ -779,7 +791,7 @@ Exemplo sanitizado:
 Esse arquivo mantém:
 
 - gráfico por usuário/ferramenta
-- gauges de Codex e Claude
+- gauges de Codex, Claude e Gemini
 - tabela com últimos logs
 - variáveis de filtro por `usuario` e `ferramenta`
 
@@ -834,7 +846,7 @@ Gemini:
 - Ao trocar a **Cota acompanhada**, o histórico local de 5h é limpo; no Loki, o stream
   continua sob `ferramenta = "gemini"` com o campo `"grupo"` no payload JSON
 - A **reabertura automática** usa o modelo padrão do `agy` (sem fixar modelo no código) e
-  registra o disparo no histórico de conversas do CLI; se um disparo concluir sem abrir a
+  remove a conversa criada via `agy conversations clean` (melhor esforço); se um disparo concluir sem abrir a
   janela de 5h (ex.: modelo padrão de outra cota), novas tentativas são pausadas com aviso
 
 ## Estrutura do projeto
@@ -854,9 +866,10 @@ src/
   usage.ts            # tela "Uso atual" (consome get_usage; rebusca sozinha, sem botão manual)
   usage-sim.ts        # so' no `tauri dev`: cenarios simulados de contas para avaliar o layout do "Uso atual"
   usage-format.ts     # helpers de formatacao/icones compartilhados (uso, reset, cores)
-  dashboard.ts        # dashboard de uso do Claude Code (consome get_stats)
+  dashboard.ts        # dashboard de uso do Claude Code e fabrica compartilhada dos dashboards locais (get_stats)
   codex-dashboard.ts  # dashboard de uso do Codex (consome get_codex_stats)
-  chart-utils.ts      # helpers compartilhados pelos dois dashboards (rotulos de data, tooltip, periodo)
+  gemini-dashboard.ts # dashboard de uso local do Gemini / Antigravity CLI (consome get_gemini_stats)
+  chart-utils.ts      # helpers compartilhados pelos dashboards (rotulos de data, tooltip, periodo)
   sobre.ts            # tela "Sobre" (versao, status de atualizacao via update-status, novidades)
   update-status.ts    # verifica atualizacao ao abrir o app e liga o selo no item "Sobre" do menu
   novidades.ts        # historico de versoes (Novidades), renderizado na tela Sobre (get_changelog)
@@ -880,6 +893,7 @@ src-tauri/
     main.rs
     usage_dashboard.rs # coleta as estatisticas do dashboard (Claude, arquivos locais)
     codex_dashboard.rs # historico diario de uso do Codex (API wham, get_codex_stats)
+    gemini_dashboard.rs # coleta as estatisticas do dashboard (Gemini / agy, transcripts locais)
     contas.rs          # varias contas por provedor: arquivos (principal no legado, extras em contas/),
                        # preferencias em contas.json, principal/remocao e dedupe por identidade
     codex_auth.rs      # login do Codex pelo navegador (OAuth+PKCE), refresh dos tokens e

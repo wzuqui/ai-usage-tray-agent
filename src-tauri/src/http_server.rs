@@ -32,8 +32,13 @@ use crate::{read_config, usage_value, RuntimePaths, SharedState};
 
 /// Comandos IPC que o servidor HTTP aceita — apenas leitura dos dashboards. Tudo
 /// fora desta lista e' recusado (403), mesmo autenticado.
-const COMANDOS_PERMITIDOS: &[&str] =
-    &["get_usage", "force_collect", "get_stats", "get_codex_stats"];
+const COMANDOS_PERMITIDOS: &[&str] = &[
+    "get_usage",
+    "force_collect",
+    "get_stats",
+    "get_codex_stats",
+    "get_gemini_stats",
+];
 
 /// Cookie de sessao emitido apos o login com o PIN.
 const COOKIE_NOME: &str = "aiusage_sid";
@@ -233,6 +238,7 @@ fn handle_invoke(app: &AppHandle, paths: &RuntimePaths, mut request: Request, cm
             usage_value(paths, &shared)
         }
         "get_stats" => crate::usage_dashboard::collect_stats(),
+        "get_gemini_stats" => crate::gemini_dashboard::collect_stats(),
         "get_codex_stats" => {
             let conta = args.get("conta").and_then(Value::as_str);
             let days = args.get("days").and_then(Value::as_u64).unwrap_or(30) as u32;

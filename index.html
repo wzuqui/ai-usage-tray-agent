@@ -17,6 +17,7 @@
           <button type="button" class="nav-item" data-view="envio">Envio de dados</button>
           <button type="button" class="nav-item" data-view="dashboard">Dashboard Claude</button>
           <button type="button" class="nav-item" data-view="codex-dashboard">Dashboard Codex</button>
+          <button type="button" class="nav-item" data-view="gemini-dashboard">Dashboard Gemini</button>
           <button type="button" class="nav-item" data-view="settings">Configurações</button>
           <button type="button" class="nav-item" data-view="sobre">
             <span>Sobre</span>
@@ -155,6 +156,48 @@
             <div class="legend" id="codex-legend"></div>
 
             <div class="foot" id="codex-foot"></div>
+          </div>
+        </section>
+
+        <!-- ===== Dashboard Gemini ===== -->
+        <section id="view-gemini-dashboard" class="view">
+          <h1>Dashboard Gemini</h1>
+          <p class="sub">Uso do Gemini (Antigravity CLI) nesta máquina.</p>
+          <div class="panel">
+            <div class="toolbar">
+              <div class="tabs gemini-tabs">
+                <button id="gemini-tab-geral" class="on">Visão Geral</button>
+                <button id="gemini-tab-modelos">Modelos</button>
+                <button id="gemini-tab-ferramentas">Ferramentas</button>
+              </div>
+              <div class="ranges gemini-ranges">
+                <button data-r="30" class="on">30d</button>
+                <button data-r="7">7d</button>
+                <button data-r="custom">Personalizado</button>
+                <div class="range-custom hide" id="gemini-range-custom">
+                  <input type="date" id="gemini-range-from" aria-label="Data inicial" />
+                  <span>até</span>
+                  <input type="date" id="gemini-range-to" aria-label="Data final" />
+                  <button type="button" id="gemini-range-apply" class="rc-btn rc-apply">Aplicar</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="gemini-view-geral">
+              <div class="cards" id="gemini-cards"></div>
+              <div class="heatwrap"><div class="heat" id="gemini-heat"></div></div>
+            </div>
+
+            <div id="gemini-view-modelos" class="hide">
+              <div id="gemini-chart"></div>
+              <div class="legend" id="gemini-legend"></div>
+            </div>
+
+            <div id="gemini-view-ferramentas" class="hide">
+              <div class="ranklist" id="gemini-tools-rank"></div>
+            </div>
+
+            <div class="foot" id="gemini-foot"></div>
           </div>
         </section>
 
@@ -417,7 +460,14 @@
                         <div class="field-warn anima-altura" id="set-claudeSessaoAutoWarn" hidden>Adicione ao menos um horário: sem horários, nada é reaberto.</div>
                       </div>
                       <div id="set-claudeSessaoAutoConta" class="auth-status anima-altura" hidden></div>
+                    </div>
+                    <div class="provider-body">
                       <div id="set-claudeSessaoAutoStatus" class="auth-status anima-altura" hidden></div>
+                      <div class="field">
+                        <div class="inline">
+                          <button type="button" class="btn btn-sm" id="set-claudeSessaoAutoTestar">Enviar teste</button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -494,7 +544,15 @@
                         <div class="horarios" id="set-geminiSessaoAutoLista"></div>
                         <div class="field-warn anima-altura" id="set-geminiSessaoAutoWarn" hidden>Adicione ao menos um horário: sem horários, nada é reaberto.</div>
                       </div>
+                    </div>
+                    <div class="provider-body">
+                      <div id="set-geminiSessaoAutoAviso" class="auth-status warn anima-altura" hidden></div>
                       <div id="set-geminiSessaoAutoStatus" class="auth-status anima-altura" hidden></div>
+                      <div class="field">
+                        <div class="inline">
+                          <button type="button" class="btn btn-sm" id="set-geminiSessaoAutoTestar">Enviar teste</button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -5,6 +5,7 @@ import { silenciaEntrada } from "./anima";
 import { initCodexDashboard, loadCodexDashboard } from "./codex-dashboard";
 import { initDashboard, loadDashboard } from "./dashboard";
 import { initEnvio, loadEnvio } from "./envio";
+import { initGeminiDashboard, loadGeminiDashboard } from "./gemini-dashboard";
 import { isTauri } from "./ipc";
 import { initSettings } from "./settings";
 import { initSobre } from "./sobre";
@@ -38,6 +39,7 @@ function activate(view: string): void {
   else if (view === "usage") void loadUsage();
   else if (view === "dashboard") initDashboard();
   else if (view === "codex-dashboard") initCodexDashboard();
+  else if (view === "gemini-dashboard") initGeminiDashboard();
   else if (view === "settings") initSettings();
   else if (view === "sobre") initSobre();
 }
@@ -53,6 +55,7 @@ window.addEventListener("focus", () => {
   else if (document.getElementById("view-usage")?.classList.contains("on")) void loadUsage();
   else if (document.getElementById("view-dashboard")?.classList.contains("on")) void loadDashboard();
   else if (document.getElementById("view-codex-dashboard")?.classList.contains("on")) void loadCodexDashboard();
+  else if (document.getElementById("view-gemini-dashboard")?.classList.contains("on")) void loadGeminiDashboard();
 });
 
 initTabSliders();

@@ -216,11 +216,12 @@ svg text { fill: #9a968d; font-size: 11px; }
    `flex: 0 1 auto` (não cresce, só encolhe): com poucos itens o painel/lista
    abraçam o conteúdo (sem espaço vazio dentro do container); com muitos itens ou
    janela baixa, a lista encolhe e rola por dentro. */
-#view-dashboard.dash-scroll.view.on { display: flex; flex-direction: column; height: 100%; }
-#view-dashboard.dash-scroll > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-#view-dashboard.dash-scroll #view-ferramentas:not(.hide),
-#view-dashboard.dash-scroll #view-projetos:not(.hide) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-#view-dashboard.dash-scroll .ranklist { flex: 0 1 auto; min-height: 0; max-height: none; }
+.view.dash-scroll.on { display: flex; flex-direction: column; height: 100%; }
+.view.dash-scroll > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.view.dash-scroll #view-ferramentas:not(.hide),
+.view.dash-scroll #view-projetos:not(.hide),
+.view.dash-scroll #gemini-view-ferramentas:not(.hide) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.view.dash-scroll .ranklist { flex: 0 1 auto; min-height: 0; max-height: none; }
 .rrow { display: contents; }
 /* Rótulo em UMA linha, cortado no MEIO como no Finder do macOS: as duas metades
    do nome encolhem juntas (o flex-shrink é proporcional ao tamanho de cada uma),

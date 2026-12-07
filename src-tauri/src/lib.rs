@@ -17,6 +17,7 @@ mod claude_auth;
 mod codex_auth;
 mod codex_dashboard;
 mod contas;
+mod gemini_dashboard;
 mod gemini_usage;
 mod http_server;
 mod sessao_auto_codex;
@@ -781,6 +782,7 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             usage_dashboard::get_stats,
+            gemini_dashboard::get_gemini_stats,
             get_codex_stats,
             get_settings,
             save_settings,
@@ -810,6 +812,8 @@ pub fn run() {
             claude_auth_status,
             get_sessao_auto_status,
             get_sessao_auto_gemini_status,
+            testar_sessao_auto_claude,
+            testar_sessao_auto_gemini,
             set_conta_sessao_auto,
             testar_sessao_auto_codex,
             set_sessao_auto_codex,
@@ -2772,6 +2776,37 @@ fn maybe_reopen_gemini_session(
     });
 }
 
+/// Extrai o `conversation_id` do JSON devolvido por `agy --output-format json -p "Oi"`.
+fn extrair_conversation_id_agy(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let parsed: Value = serde_json::from_str(trimmed)
+        .ok()
+        .or_else(|| {
+            trimmed
+                .rfind('{')
+                .and_then(|idx| serde_json::from_str(trimmed[idx..].trim()).ok())
+        })
+        .or_else(|| {
+            trimmed
+                .find('{')
+                .and_then(|idx| serde_json::from_str(trimmed[idx..].trim()).ok())
+        })?;
+    parsed
+        .get("conversation_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// Remove a conversa criada pelo disparo automatico ("Oi") via `agy conversations clean -y <id>`,
+/// evitando poluir `agy -c` e `/resume`. Melhor esforco: falhas ou timeout na limpeza sao ignorados.
+fn limpar_conversa_agy(bin: &Path, conversation_id: &str) {
+    let mut command = Command::new(bin);
+    command.args(["conversations", "clean", "-y", conversation_id]);
+    let _ = executar_cli(command, "Antigravity CLI");
+}
+
 fn run_gemini_session_opener(paths: &RuntimePaths, caminho_cli: &str) -> Result<(), String> {
     let bin = gemini_usage::resolve_cli(caminho_cli).ok_or_else(|| {
         "Antigravity CLI (agy) não encontrado. Instale o CLI ou informe o caminho em contas.json."
@@ -2782,8 +2817,12 @@ fn run_gemini_session_opener(paths: &RuntimePaths, caminho_cli: &str) -> Result<
 
     let mut command = Command::new(&bin);
     // Flags antes do argumento posicional (parser estilo Go do `agy`).
+    // `--output-format json` devolve o `conversation_id` para apagarmos a conversa
+    // do "Oi" logo depois (equivalente a `cleanup_session_transcripts` do Claude).
     command
         .args([
+            "--output-format",
+            "json",
             "--effort",
             "low",
             "--disable-slash-commands",
@@ -2792,7 +2831,11 @@ fn run_gemini_session_opener(paths: &RuntimePaths, caminho_cli: &str) -> Result<
         ])
         .current_dir(&work_dir);
 
-    executar_cli(command, "Antigravity CLI")
+    let stdout = executar_cli_com_saida(command, "Antigravity CLI")?;
+    if let Some(id) = extrair_conversation_id_agy(&stdout) {
+        limpar_conversa_agy(&bin, &id);
+    }
+    Ok(())
 }
 
 /// Qual horario agendado esta' "devido" agora (minuto do dia), se algum.
@@ -2942,7 +2985,11 @@ fn matar_arvore(child: &mut std::process::Child) {
 ///   resposta do modelo e' descartada;
 /// - timeout com kill da arvore de processos, para nao deixar processo pendurado;
 /// - no Windows, sem console piscando na frente do usuario.
-fn executar_cli(mut command: Command, nome: &str) -> Result<(), String> {
+fn executar_cli(command: Command, nome: &str) -> Result<(), String> {
+    executar_cli_com_saida(command, nome).map(|_| ())
+}
+
+fn executar_cli_com_saida(mut command: Command, nome: &str) -> Result<String, String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3004,8 +3051,7 @@ fn executar_cli(mut command: Command, nome: &str) -> Result<(), String> {
         Err(base) => return Err(erro_do_cli(&base, &saida, &erros)),
     };
     if status.success() {
-        // Sucesso: a resposta do modelo nao interessa a ninguem, some com ela.
-        return Ok(());
+        return Ok(saida);
     }
     Err(erro_do_cli(
         &format!("o {nome} terminou com {status}"),
@@ -4932,6 +4978,121 @@ fn get_sessao_auto_gemini_status(shared: State<'_, Arc<SharedState>>) -> SessaoA
     lock_sessao_auto_gemini(&shared).status.clone()
 }
 
+/// Dispara um teste manual da reabertura de sessao do Claude ("Enviar teste"),
+/// sem esperar a janela expirar nem o cooldown. Atualiza o mesmo status exibido na aba.
+#[tauri::command]
+fn testar_sessao_auto_claude(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    let config = read_config(paths.inner());
+    if !config.providers.claude.habilitado {
+        return Err("Claude está desabilitado nas configurações.".to_string());
+    }
+    {
+        let mut state = lock_sessao_auto(shared.inner());
+        if state.running {
+            return Err("Já há um envio em andamento para o Claude.".to_string());
+        }
+        state.running = true;
+        state.status.em_execucao = true;
+        state.status.ultima_tentativa_em = Some(Utc::now().to_rfc3339());
+    }
+    let paths = paths.inner().clone();
+    let shared = shared.inner().clone();
+    let sessao_auto = config.providers.claude.sessao_auto;
+    thread::spawn(move || {
+        let resultado = run_claude_session_opener(&paths, &sessao_auto);
+        let mut state = lock_sessao_auto(&shared);
+        state.running = false;
+        state.status.em_execucao = false;
+        match resultado {
+            Ok(()) => {
+                // Registra cooldown apenas no sucesso: evita disparo duplo antes da API
+                // refletir a janela, sem bloquear um horário agendado se o teste falhar.
+                state.last_attempt = Some(Instant::now());
+                state.status.ultimo_ok = Some(true);
+                state.status.ultimo_erro = None;
+                let _ = append_log_line(
+                    &paths,
+                    "info",
+                    "Teste de reabertura do Claude enviado.",
+                    Some(json!({ "ferramenta": "claude", "mensagem": SESSAO_AUTO_MENSAGEM })),
+                );
+            }
+            Err(erro) => {
+                state.status.ultimo_ok = Some(false);
+                let _ = append_log_line(
+                    &paths,
+                    "error",
+                    "Falha no teste de reabertura do Claude.",
+                    Some(json!({ "ferramenta": "claude", "error": erro })),
+                );
+                state.status.ultimo_erro = Some(erro);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Dispara um teste manual da reabertura de sessao do Gemini ("Enviar teste"),
+/// sem esperar a janela expirar nem o cooldown. Atualiza o mesmo status exibido na aba.
+#[tauri::command]
+fn testar_sessao_auto_gemini(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    let gemini_prefs = contas::ler_prefs(&paths.config_dir).gemini();
+    if !gemini_prefs.habilitado {
+        return Err("Gemini está desabilitado nas configurações.".to_string());
+    }
+    let caminho_cli = gemini_prefs.caminho_cli;
+    {
+        let mut state = lock_sessao_auto_gemini(shared.inner());
+        if state.running {
+            return Err("Já há um envio em andamento para o Gemini.".to_string());
+        }
+        state.running = true;
+        state.status.em_execucao = true;
+        state.status.ultima_tentativa_em = Some(Utc::now().to_rfc3339());
+    }
+    let paths = paths.inner().clone();
+    let shared = shared.inner().clone();
+    thread::spawn(move || {
+        let resultado = run_gemini_session_opener(&paths, &caminho_cli);
+        let mut state = lock_sessao_auto_gemini(&shared);
+        state.running = false;
+        state.status.em_execucao = false;
+        match resultado {
+            Ok(()) => {
+                state.last_attempt = Some(Instant::now());
+                state.travado_sem_abrir = false;
+                state.ultimo_disparo_ok_sem_abrir = false;
+                state.status.aviso = None;
+                state.status.ultimo_ok = Some(true);
+                state.status.ultimo_erro = None;
+                let _ = append_log_line(
+                    &paths,
+                    "info",
+                    "Teste de reabertura do Gemini enviado.",
+                    Some(json!({ "ferramenta": "gemini", "mensagem": SESSAO_AUTO_MENSAGEM })),
+                );
+            }
+            Err(erro) => {
+                state.status.ultimo_ok = Some(false);
+                let _ = append_log_line(
+                    &paths,
+                    "error",
+                    "Falha no teste de reabertura do Gemini.",
+                    Some(json!({ "ferramenta": "gemini", "error": erro })),
+                );
+                state.status.ultimo_erro = Some(erro);
+            }
+        }
+    });
+    Ok(())
+}
+
 /// Remove uma conta ("Remover"): apaga as credenciais e as preferencias dela. Se
 /// era a principal, a proxima do provedor assume.
 #[tauri::command]
@@ -5776,5 +5937,24 @@ exit /b 1
             sessao_auto_slot_devido(&agendado(&[]), 10, local(9, 0, 0)),
             None
         );
+    }
+
+    #[test]
+    fn extrair_conversation_id_agy_le_json_puro_ou_com_prefixo_de_log() {
+        assert_eq!(
+            extrair_conversation_id_agy(r#"{"conversation_id":"abc-123","response":"Oi"}"#),
+            Some("abc-123".to_string())
+        );
+        assert_eq!(
+            extrair_conversation_id_agy(
+                "info: carregando sessao\n{\"conversation_id\":\"  xyz-456  \"}\n"
+            ),
+            Some("xyz-456".to_string())
+        );
+        assert_eq!(
+            extrair_conversation_id_agy(r#"{"conversation_id":"   "}"#),
+            None
+        );
+        assert_eq!(extrair_conversation_id_agy("sem json aqui"), None);
     }
 }

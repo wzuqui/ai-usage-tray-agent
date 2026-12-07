@@ -30,6 +30,13 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Gemini: novo **Dashboard Gemini** com Visão Geral (cards e heatmap), Modelos (gráfico empilhado e legenda) e Ferramentas (ranking), lendo os transcripts locais do Antigravity CLI (`agy`) e disponível também pelo servidor HTTP.
+- Claude e Gemini: botão "Enviar teste" na reabertura automática da sessão, seguindo o padrão do Codex, e limpeza automática da conversa "Oi" criada no Gemini.
+- Grafana: painéis de uso atual do Gemini (5h e 7d) no dashboard de exemplo.
+
+## [0.2.76] - 2026-12-07
+
+### Adicionado
 - Gemini: opção "Enviar ao Loki" nas Configurações (aba Envio) e acompanhamento dos envios do Gemini na tela Envio de dados.
 
 ## [0.2.75] - 2026-12-04
