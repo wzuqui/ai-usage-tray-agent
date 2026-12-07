@@ -462,32 +462,31 @@ pub(crate) fn sincronizar_e_notificar<R: Runtime>(
     }
 
     if !pendentes.is_empty() {
+        type ResultadoColetaReset = Result<(Vec<ResetBonus>, Option<u64>), String>;
         let prefs_snapshot = contas::ler_prefs(&paths.config_dir);
-        let resultados: Vec<Result<(Vec<ResetBonus>, Option<u64>), String>> =
-            thread::scope(|scope| {
-                let handles: Vec<_> = pendentes
-                    .iter()
-                    .map(|(alvo, _)| {
-                        let rotulo = prefs_snapshot
-                            .apelido(&alvo.chave)
-                            .map(str::to_string)
-                            .or_else(|| {
-                                crate::codex_auth::identity(&alvo.arquivo)
-                                    .and_then(|(_, email)| email)
-                            });
-                        scope.spawn(move || {
-                            coletar_codex_resets(client, &alvo.arquivo, &alvo.chave, rotulo)
-                        })
+        let resultados: Vec<ResultadoColetaReset> = thread::scope(|scope| {
+            let handles: Vec<_> = pendentes
+                .iter()
+                .map(|(alvo, _)| {
+                    let rotulo = prefs_snapshot
+                        .apelido(&alvo.chave)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            crate::codex_auth::identity(&alvo.arquivo).and_then(|(_, email)| email)
+                        });
+                    scope.spawn(move || {
+                        coletar_codex_resets(client, &alvo.arquivo, &alvo.chave, rotulo)
                     })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join()
-                            .unwrap_or_else(|_| Err("Panico ao coletar resets do Codex.".into()))
-                    })
-                    .collect()
-            });
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("Panico ao coletar resets do Codex.".into()))
+                })
+                .collect()
+        });
 
         // Revalida quais contas continuam conectadas/habilitadas apos o I/O de rede
         // para nao re-inserir no cache uma conta removida durante o GET.
