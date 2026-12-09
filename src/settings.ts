@@ -971,6 +971,13 @@ function syncProviderHints(): void {
   setBodyEnabled("set-codexBody", $<HTMLInputElement>("set-codexHab").checked);
   setBodyEnabled("set-claudeBody", $<HTMLInputElement>("set-claudeHab").checked);
   setBodyEnabled("set-geminiBody", $<HTMLInputElement>("set-geminiHab").checked);
+  // Preserva o bloqueio do botão "Enviar teste" se um disparo já estiver em andamento.
+  if (lastSessaoAutoStatus?.emExecucao) {
+    $<HTMLButtonElement>("set-claudeSessaoAutoTestar").disabled = true;
+  }
+  if (lastSessaoAutoGeminiStatus?.emExecucao) {
+    $<HTMLButtonElement>("set-geminiSessaoAutoTestar").disabled = true;
+  }
   syncProviderNotes();
 }
 
@@ -1167,6 +1174,47 @@ function syncSessaoAuto(status?: SessaoAutoStatus): void {
   el.textContent = tentativa?.texto ?? "";
   el.classList.remove("ok", "warn");
   if (tentativa?.classe) el.classList.add(tentativa.classe);
+  const btn = $<HTMLButtonElement>("set-claudeSessaoAutoTestar");
+  btn.disabled = !!st?.emExecucao || !$<HTMLInputElement>("set-claudeHab").checked;
+  btn.textContent = st?.emExecucao ? "Enviando…" : "Enviar teste";
+}
+
+const sessaoAutoTesteTimer: Record<"claude" | "gemini", number | undefined> = {
+  claude: undefined,
+  gemini: undefined,
+};
+
+async function testarSessaoAutoSimples(provedor: "claude" | "gemini"): Promise<void> {
+  const btn = $<HTMLButtonElement>(`set-${provedor}SessaoAutoTestar`);
+  const cmd = provedor === "claude" ? "testar_sessao_auto_claude" : "testar_sessao_auto_gemini";
+  const recarregar = provedor === "claude" ? loadSessaoAutoStatus : loadSessaoAutoGeminiStatus;
+  const sync = provedor === "claude" ? () => syncSessaoAuto() : () => syncSessaoAutoGemini();
+  const lerAtual = () => (provedor === "claude" ? lastSessaoAutoStatus : lastSessaoAutoGeminiStatus);
+
+  if (sessaoAutoTesteTimer[provedor] !== undefined) {
+    clearInterval(sessaoAutoTesteTimer[provedor]);
+    sessaoAutoTesteTimer[provedor] = undefined;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Enviando…";
+  try {
+    await invoke(cmd);
+    await recarregar();
+    if (lerAtual()?.emExecucao) {
+      sessaoAutoTesteTimer[provedor] = window.setInterval(async () => {
+        await recarregar();
+        if (!lerAtual()?.emExecucao && sessaoAutoTesteTimer[provedor] !== undefined) {
+          clearInterval(sessaoAutoTesteTimer[provedor]);
+          sessaoAutoTesteTimer[provedor] = undefined;
+        }
+      }, 1500);
+    }
+  } catch (e) {
+    setMsg("Falha ao testar reabertura: " + (e instanceof Error ? e.message : String(e)), "err");
+    await recarregar();
+    sync();
+  }
 }
 
 async function loadSessaoAutoGeminiStatus(): Promise<void> {
@@ -1182,18 +1230,20 @@ function syncSessaoAutoGemini(status?: SessaoAutoStatus): void {
   syncSessaoAutoCampos("gemini");
 
   const st = lastSessaoAutoGeminiStatus;
+  const aviso = $("set-geminiSessaoAutoAviso") as HTMLElement;
+  aviso.textContent = st?.aviso ?? "";
+  aviso.hidden = !st?.aviso;
+
   const el = $("set-geminiSessaoAutoStatus") as HTMLElement;
-  el.classList.remove("ok", "warn");
-  if (st?.aviso) {
-    el.hidden = false;
-    el.textContent = st.aviso;
-    el.classList.add("warn");
-    return;
-  }
   const tentativa = st ? textoDaTentativa(st) : null;
   el.hidden = !tentativa;
   el.textContent = tentativa?.texto ?? "";
+  el.classList.remove("ok", "warn");
   if (tentativa?.classe) el.classList.add(tentativa.classe);
+
+  const btn = $<HTMLButtonElement>("set-geminiSessaoAutoTestar");
+  btn.disabled = !!st?.emExecucao || !$<HTMLInputElement>("set-geminiHab").checked;
+  btn.textContent = st?.emExecucao ? "Enviando…" : "Enviar teste";
 }
 
 /// Aviso por provedor (abas Envio, Barra de tarefas e Widget): se o provedor está
@@ -1295,11 +1345,13 @@ export function initSettings(): void {
     void loadSessaoAutoStatus();
   });
   $("set-claudeSessaoAutoModo").addEventListener("change", () => syncSessaoAuto());
+  $("set-claudeSessaoAutoTestar").addEventListener("click", () => void testarSessaoAutoSimples("claude"));
   $("set-geminiSessaoAuto").addEventListener("change", () => {
     syncSessaoAutoGemini();
     void loadSessaoAutoGeminiStatus();
   });
   $("set-geminiSessaoAutoModo").addEventListener("change", () => syncSessaoAutoGemini());
+  $("set-geminiSessaoAutoTestar").addEventListener("click", () => void testarSessaoAutoSimples("gemini"));
   for (const p of ["claude", "codex", "gemini"] as const) {
     $(`set-${p}SessaoAutoAdd`).addEventListener("click", () => addSessaoAutoHorario(p));
     // Enter no campo de hora adiciona, em vez de nada acontecer.
@@ -1376,8 +1428,13 @@ export function initSettings(): void {
       if (!PROVEDORES[p].loginEmAndamento) void loadContas(p);
     }
     // A conta do CLI muda por fora (`claude /login`): relê a conta vigiada.
-    if ($<HTMLInputElement>("set-claudeSessaoAuto").checked) void loadSessaoAutoStatus();
-    if ($<HTMLInputElement>("set-geminiSessaoAuto").checked) void loadSessaoAutoGeminiStatus();
+    // Também acompanha testes manuais mesmo quando o switch automático está desligado.
+    if ($<HTMLInputElement>("set-claudeSessaoAuto").checked || lastSessaoAutoStatus?.emExecucao) {
+      void loadSessaoAutoStatus();
+    }
+    if ($<HTMLInputElement>("set-geminiSessaoAuto").checked || lastSessaoAutoGeminiStatus?.emExecucao) {
+      void loadSessaoAutoGeminiStatus();
+    }
   }, 5000);
 
   void loadSettings();

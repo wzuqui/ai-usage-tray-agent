@@ -33,7 +33,7 @@
         "kind": "Panel",
         "spec": {
           "id": 1,
-          "title": "Uso de Codex / Claude por usuário",
+          "title": "Uso de Codex / Claude / Gemini por usuário",
           "description": "",
           "links": [],
           "data": {
@@ -739,7 +739,7 @@
         "kind": "Panel",
         "spec": {
           "id": 7,
-          "title": "Uso de Codex / Claude por usuário",
+          "title": "Uso de Codex / Claude / Gemini por usuário",
           "description": "",
           "links": [],
           "data": {
@@ -1134,6 +1134,220 @@
             }
           }
         }
+      },
+      "panel-11": {
+        "kind": "Panel",
+        "spec": {
+          "id": 11,
+          "title": "Uso atual Gemini",
+          "description": "Gauge do último valor conhecido do Gemini (sessão 5h).",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "Loki"
+                      },
+                      "spec": {
+                        "direction": "backward",
+                        "editorMode": "code",
+                        "expr": "max by (usuario) (last_over_time({app=\"ai-usage-tray-agent\", usuario=~\"$usuario\", ferramenta=\"gemini\"} | json | unwrap uso_percentual [5m]))",
+                        "legendFormat": "{{usuario}}",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "reduce",
+                  "spec": {
+                    "options": {
+                      "reducers": [
+                        "lastNotNull"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "desc": true,
+                          "field": "Last *"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "13.0.1",
+            "spec": {
+              "options": {
+                "cellHeight": "sm",
+                "showHeader": true
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percent",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      { "color": "green", "value": 0 },
+                      { "color": "yellow", "value": 60 },
+                      { "color": "red", "value": 85 }
+                    ]
+                  },
+                  "color": { "mode": "thresholds" },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": { "mode": "lcd", "type": "gauge" },
+                    "footer": { "reducers": [] },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": { "id": "byName", "scope": "series", "options": "Field" },
+                    "properties": [{ "id": "custom.cellOptions", "value": { "type": "auto" } }]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-12": {
+        "kind": "Panel",
+        "spec": {
+          "id": 12,
+          "title": "Uso atual Gemini",
+          "description": "Gauge do último valor conhecido do Gemini (semanal 7d).",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "Loki"
+                      },
+                      "spec": {
+                        "direction": "backward",
+                        "editorMode": "code",
+                        "expr": "max by (usuario) (last_over_time({app=\"ai-usage-tray-agent\", usuario=~\"$usuario\", ferramenta=\"gemini\"} | json | unwrap uso_percentual_7d [5m]))",
+                        "legendFormat": "{{usuario}}",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "reduce",
+                  "spec": {
+                    "options": {
+                      "reducers": [
+                        "lastNotNull"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "desc": true,
+                          "field": "Last *"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "13.0.1",
+            "spec": {
+              "options": {
+                "cellHeight": "sm",
+                "showHeader": true
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percent",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      { "color": "green", "value": 0 },
+                      { "color": "yellow", "value": 60 },
+                      { "color": "red", "value": 85 }
+                    ]
+                  },
+                  "color": { "mode": "thresholds" },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": { "mode": "lcd", "type": "gauge" },
+                    "footer": { "reducers": [] },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": { "id": "byName", "scope": "series", "options": "Field" },
+                    "properties": [{ "id": "custom.cellOptions", "value": { "type": "auto" } }]
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -1194,6 +1408,19 @@
                         "y": 14,
                         "width": 8,
                         "height": 12,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-11"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 0,
+                        "y": 26,
+                        "width": 24,
+                        "height": 10,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-4"
@@ -1261,6 +1488,19 @@
                         "height": 12,
                         "element": {
                           "kind": "ElementReference",
+                          "name": "panel-12"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 0,
+                        "y": 26,
+                        "width": 24,
+                        "height": 10,
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "panel-10"
                         }
                       }
@@ -1280,6 +1520,7 @@
       "ai",
       "codex",
       "claude",
+      "gemini",
       "loki"
     ],
     "timeSettings": {
@@ -1302,7 +1543,7 @@
       "hideTimepicker": false,
       "fiscalYearStartMonth": 0
     },
-    "title": "AI Usage - Codex e Claude",
+    "title": "AI Usage - Codex, Claude e Gemini",
     "variables": [
       {
         "kind": "QueryVariable",
