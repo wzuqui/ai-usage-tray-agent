@@ -29,6 +29,11 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 
 ## [Não lançado]
 
+### Corrigido
+- Gemini: impede que uma janela de terminal abra e feche sozinha no Windows durante a coleta periódica e a reabertura automática da sessão.
+
+## [0.2.78] - 2026-12-09
+
 ### Adicionado
 - Resets: nova tela somente leitura (com badge na sidebar e chip nos cards de Uso atual) para acompanhar resets bônus disponíveis nas contas, ordenados pelo vencimento mais próximo.
 - Notificações: alertas nativos do sistema (Windows e Linux) ao receber novos resets bônus e antes do vencimento (antecedência configurável, lembrete final de 24h, som configurável e botão de teste na aba Configurações → Notificações).
