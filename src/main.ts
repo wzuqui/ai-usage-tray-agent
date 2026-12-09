@@ -7,6 +7,7 @@ import { initDashboard, loadDashboard } from "./dashboard";
 import { initEnvio, loadEnvio } from "./envio";
 import { initGeminiDashboard, loadGeminiDashboard } from "./gemini-dashboard";
 import { isTauri } from "./ipc";
+import { initResets, loadResets } from "./resets";
 import { initSettings } from "./settings";
 import { initSobre } from "./sobre";
 import { initTabSliders } from "./tabs";
@@ -37,6 +38,7 @@ function activate(view: string): void {
   if (alvo) silenciaEntrada(alvo);
   if (view === "envio") initEnvio();
   else if (view === "usage") void loadUsage();
+  else if (view === "resets") initResets();
   else if (view === "dashboard") initDashboard();
   else if (view === "codex-dashboard") initCodexDashboard();
   else if (view === "gemini-dashboard") initGeminiDashboard();
@@ -47,12 +49,19 @@ function activate(view: string): void {
 document.querySelectorAll(".nav-item").forEach((b) =>
   b.addEventListener("click", () => activate((b as HTMLElement).dataset.view ?? "usage")));
 
+// Navegação programática entre telas (ex.: clique no chip de reset em "Uso atual").
+window.addEventListener("aiusage:navigate", (e) => {
+  const view = (e as CustomEvent<string>).detail;
+  if (view) activate(view);
+});
+
 // Ao reabrir a janela (clique no tray / item "Abrir"), recarrega a seção ativa
 // para não mostrar dados velhos. Ambas as cargas são baratas (snapshot/cache no
 // backend).
 window.addEventListener("focus", () => {
   if (document.getElementById("view-envio")?.classList.contains("on")) void loadEnvio();
   else if (document.getElementById("view-usage")?.classList.contains("on")) void loadUsage();
+  else if (document.getElementById("view-resets")?.classList.contains("on")) void loadResets();
   else if (document.getElementById("view-dashboard")?.classList.contains("on")) void loadDashboard();
   else if (document.getElementById("view-codex-dashboard")?.classList.contains("on")) void loadCodexDashboard();
   else if (document.getElementById("view-gemini-dashboard")?.classList.contains("on")) void loadGeminiDashboard();

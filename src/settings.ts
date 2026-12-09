@@ -37,6 +37,14 @@ interface GeminiCliStatus {
   installed: boolean;
   path: string | null;
 }
+interface NotificacoesResetsConfig {
+  habilitado: boolean;
+  aoReceber: boolean;
+  antesDeVencer: boolean;
+  diasAntesVencer: number;
+  lembrete24h: boolean;
+  som: boolean;
+}
 interface BarraConfig {
   lado: string;
   deslocamento: number;
@@ -99,6 +107,8 @@ interface SettingsData {
   /** Ajustes do provedor Gemini (Antigravity CLI). Moram no contas.json. */
   gemini?: GeminiConfig;
   geminiCli?: GeminiCliStatus;
+  /** Preferências de notificação de resets bônus. Moram no contas.json. */
+  notificacoesResets?: NotificacoesResetsConfig;
 }
 /** Sessão automática de uma conta do Codex (memória do backend), na lista de
  * contas. O `aviso` diz por que nada está sendo enviado agora (sem janela de 5h,
@@ -108,6 +118,7 @@ interface SaveSettings {
   config: AppConfig;
   autostart: boolean;
   gemini: GeminiConfig;
+  notificacoesResets: NotificacoesResetsConfig;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -195,6 +206,15 @@ function fillForm(data: SettingsData): void {
   syncServerPinHint();
   syncProviderHints();
 
+  const notif = data.notificacoesResets;
+  $<HTMLInputElement>("set-notifHab").checked = notif?.habilitado !== false;
+  $<HTMLInputElement>("set-notifReceber").checked = notif?.aoReceber !== false;
+  $<HTMLInputElement>("set-notifVencer").checked = notif?.antesDeVencer !== false;
+  $<HTMLInputElement>("set-notifDias").value = String(notif?.diasAntesVencer ?? 5);
+  $<HTMLInputElement>("set-notif24h").checked = notif?.lembrete24h !== false;
+  $<HTMLInputElement>("set-notifSom").checked = notif?.som !== false;
+  syncNotifBody();
+
   $<HTMLInputElement>("set-autostart").checked = !!data.autostart;
   if (data.autostartLabel) $("set-autostartLabel").textContent = data.autostartLabel;
 }
@@ -267,7 +287,48 @@ function collect(): SaveSettings {
     caminhoCli: "",
     sessaoAuto: ajustesSessaoAuto("gemini"),
   };
-  return { config, autostart: $<HTMLInputElement>("set-autostart").checked, gemini };
+  let diasAntesVencer = parseInt($<HTMLInputElement>("set-notifDias").value, 10);
+  if (!Number.isFinite(diasAntesVencer)) diasAntesVencer = 5;
+  diasAntesVencer = Math.max(1, Math.min(30, diasAntesVencer));
+  const notificacoesResets: NotificacoesResetsConfig = {
+    habilitado: $<HTMLInputElement>("set-notifHab").checked,
+    aoReceber: $<HTMLInputElement>("set-notifReceber").checked,
+    antesDeVencer: $<HTMLInputElement>("set-notifVencer").checked,
+    diasAntesVencer,
+    lembrete24h: $<HTMLInputElement>("set-notif24h").checked,
+    som: $<HTMLInputElement>("set-notifSom").checked,
+  };
+  return {
+    config,
+    autostart: $<HTMLInputElement>("set-autostart").checked,
+    gemini,
+    notificacoesResets,
+  };
+}
+
+function syncNotifBody(): void {
+  const hab = $<HTMLInputElement>("set-notifHab").checked;
+  const vencer = $<HTMLInputElement>("set-notifVencer").checked;
+  setBodyEnabled("set-notifBody", hab);
+  const dias = $<HTMLInputElement>("set-notifDias");
+  dias.disabled = !hab || !vencer;
+  $("set-notifDiasWrap").classList.toggle("is-off", !hab || !vencer);
+}
+
+async function testarNotificacaoReset(): Promise<void> {
+  const btn = $<HTMLButtonElement>("set-notifTestar");
+  const msg = $("set-notifTestarMsg");
+  btn.disabled = true;
+  msg.textContent = "Enviando…";
+  try {
+    const som = $<HTMLInputElement>("set-notifSom").checked;
+    await invoke("testar_notificacao_reset", { som });
+    msg.textContent = "Notificação solicitada ao sistema.";
+  } catch (err) {
+    msg.textContent = "Falha: " + (err instanceof Error ? err.message : String(err));
+  } finally {
+    btn.disabled = !$<HTMLInputElement>("set-notifHab").checked;
+  }
 }
 
 function syncColorPicker(): void {
@@ -1396,6 +1457,10 @@ export function initSettings(): void {
     $<HTMLInputElement>("set-wdgFundo").value = "";
     scheduleAutoSave();
   });
+
+  $("set-notifHab").addEventListener("change", () => syncNotifBody());
+  $("set-notifVencer").addEventListener("change", () => syncNotifBody());
+  $("set-notifTestar").addEventListener("click", () => void testarNotificacaoReset());
 
   // "Enviar ao Loki" por provedor: persistido via set_envio_provider, à parte do
   // auto-save (stopPropagation evita o save_settings geral, que apenas preservaria

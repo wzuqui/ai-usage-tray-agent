@@ -20,6 +20,7 @@ mod contas;
 mod gemini_dashboard;
 mod gemini_usage;
 mod http_server;
+mod resets;
 mod sessao_auto_codex;
 mod usage_dashboard;
 
@@ -455,6 +456,10 @@ struct UsageMetric {
     /// vai para a UI nem para o Loki.
     #[serde(skip)]
     leitura_codex: Option<sessao_auto_codex::LeituraCodex>,
+    /// Dica de quantos resets bonus o `wham/usage` informou nesta coleta do Codex
+    /// (`rate_limit_reset_credits.available_count`). So' em memoria.
+    #[serde(skip)]
+    resets_disponiveis_codex: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -585,6 +590,8 @@ struct SharedState {
     /// Sessao automatica do Codex, por conta (ver `sessao_auto_codex`).
     sessao_auto_codex: sessao_auto_codex::Estado,
     sessao_auto_gemini: Mutex<SessaoAutoState>,
+    /// Cache em memoria dos resets bonus (banked/promocionais) por conta.
+    resets: resets::EstadoResets,
 }
 
 /// Estado em memoria da reabertura automatica. Nao vai para o disco: e' so' o
@@ -699,6 +706,12 @@ struct OpenAiTokens {
 #[derive(Debug, Deserialize)]
 struct OpenAiUsageResponse {
     rate_limit: Option<OpenAiRateLimit>,
+    rate_limit_reset_credits: Option<OpenAiResetCreditsSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiResetCreditsSummary {
+    available_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -766,6 +779,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             // Persiste POSICAO e SIZE das janelas `widget` e `main` (o usuario pode
@@ -787,6 +801,8 @@ pub fn run() {
             get_settings,
             save_settings,
             get_usage,
+            get_resets,
+            testar_notificacao_reset,
             force_collect,
             get_widget_state,
             read_widget_background,
@@ -857,6 +873,7 @@ pub fn run() {
                 sessao_auto: Mutex::new(SessaoAutoState::default()),
                 sessao_auto_codex: sessao_auto_codex::Estado::default(),
                 sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
+                resets: resets::EstadoResets::default(),
             });
 
             app.manage(paths.clone());
@@ -947,6 +964,8 @@ struct SaveSettings {
     autostart: bool,
     #[serde(default)]
     gemini: Option<contas::GeminiConfig>,
+    #[serde(default, rename = "notificacoesResets")]
+    notificacoes_resets: Option<contas::NotificacoesResetsConfig>,
 }
 
 /// Estado exposto ao painel de configuracoes: o config.json (normalizado), a
@@ -980,6 +999,8 @@ fn settings_value<R: Runtime>(app: &AppHandle<R>, paths: &RuntimePaths) -> Value
         // Ajustes do provedor Gemini (Antigravity CLI): moram no `contas.json`.
         "gemini": &gemini,
         "geminiCli": gemini_usage::cli_status(&gemini.caminho_cli),
+        // Preferencias de notificacao de resets bonus: moram no `contas.json`.
+        "notificacoesResets": prefs.notificacoes_resets(),
     });
     value["config"] = serde_json::to_value(&config).unwrap_or(Value::Null);
     value
@@ -1063,6 +1084,14 @@ fn save_settings(
                 auto.travado_sem_abrir = false;
                 auto.status.aviso = None;
             }
+        }
+    }
+    if let Some(notificacoes) = settings.notificacoes_resets {
+        contas::definir_notificacoes_resets(&paths.config_dir, notificacoes)?;
+    }
+    if !config.providers.codex.habilitado {
+        if let Some(shared) = app.try_state::<Arc<SharedState>>() {
+            shared.resets.remover_provedor(Provedor::Codex);
         }
     }
     apply_autostart(&app, settings.autostart);
@@ -1168,6 +1197,13 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
     let chart_enabled = config.uso_atual.grafico;
     let prefs = contas::ler_prefs(&paths.config_dir);
     let entradas = entradas_de_uso(&config, &paths.config_dir, &prefs);
+    let chaves_validas: Vec<String> = entradas
+        .iter()
+        .filter(|e| e.habilitado && e.chave.contains(':'))
+        .map(|e| e.chave.clone())
+        .collect();
+    let resumos_resets = shared.resets.resumo_por_conta(&chaves_validas, Utc::now());
+    let total_resets_disponiveis: usize = resumos_resets.values().map(|r| r.quantidade).sum();
     let (paused, last_error, cards) = {
         let snapshot = lock_snapshot(shared);
         let cards: Vec<Value> = entradas
@@ -1189,6 +1225,7 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
                         })
                     })
                 };
+                let resumo_reset = resumos_resets.get(&entrada.chave);
                 json!({
                     "chave": entrada.chave,
                     "provedor": entrada.provedor.chave(),
@@ -1197,6 +1234,8 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
                     "habilitado": entrada.habilitado,
                     "metric": snapshot.metrics.get(&entrada.chave),
                     "history": { "session": serie(false), "weekly": serie(true) },
+                    "resetsDisponiveis": resumo_reset.map(|r| r.quantidade).unwrap_or(0),
+                    "proximoResetExpiraEm": resumo_reset.and_then(|r| r.proximo_expira_em.clone()),
                 })
             })
             .collect();
@@ -1207,8 +1246,49 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
         "lastError": last_error,
         "chartEnabled": chart_enabled,
         "chartWarnOnDisable": config.uso_atual.avisar_ao_desligar,
+        "totalResetsDisponiveis": total_resets_disponiveis,
         "contas": cards,
     })
+}
+
+/// Snapshot somente leitura dos resets bonus ativos para a tela "Resets" (app e
+/// servidor HTTP). Barato e sem rede.
+pub(crate) fn resets_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
+    let config = read_config(paths);
+    let prefs = contas::ler_prefs(&paths.config_dir);
+    let entradas = entradas_de_uso(&config, &paths.config_dir, &prefs);
+    let rotulos: BTreeMap<String, Option<String>> = entradas
+        .into_iter()
+        .filter(|e| e.habilitado && e.chave.contains(':'))
+        .map(|entrada| (entrada.chave, entrada.rotulo))
+        .collect();
+    let dias_aviso = prefs.notificacoes_resets().dias_antes_vencer;
+    shared
+        .resets
+        .snapshot_para_ui(&rotulos, dias_aviso, Utc::now())
+}
+
+/// Le' os resets bonus disponiveis (cache em memoria) para a tela "Resets".
+#[tauri::command]
+fn get_resets(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedState>>) -> Value {
+    resets_value(paths.inner(), shared.inner())
+}
+
+/// Envia uma notificacao de teste com a preferencia atual de som.
+/// Comando `async` em `spawn_blocking` para que o despacho via D-Bus no Linux
+/// nunca bloqueie a main thread da UI.
+#[tauri::command]
+async fn testar_notificacao_reset(app: AppHandle, som: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        resets::enviar_notificacao(
+            &app,
+            "Notificações de resets ativas",
+            "Você será avisado ao receber novos resets e antes de vencerem.",
+            som,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Le' o uso atual (snapshot) para a tela "Uso atual". Barato e sem rede; pode
@@ -2287,6 +2367,14 @@ fn run_collection_cycle<R: Runtime>(
     });
 
     let prefs = contas::ler_prefs(&paths.config_dir);
+    let mut hints_codex: BTreeMap<String, Option<u64>> = BTreeMap::new();
+    for (alvo, result) in alvos.iter().zip(&resultados) {
+        if alvo.provedor == Provedor::Codex && alvo.chave.contains(':') {
+            if let Ok(metric) = result {
+                hints_codex.insert(alvo.chave.clone(), metric.resets_disponiveis_codex);
+            }
+        }
+    }
     let mut had_error = false;
     for (alvo, result) in alvos.iter().zip(resultados) {
         // Se o usuario desabilitou o Gemini ou trocou o grupo enquanto `agy usage`
@@ -2338,6 +2426,10 @@ fn run_collection_cycle<R: Runtime>(
     // Um unico refresh do tray por ciclo (os erros acima usam `record_runtime_error`,
     // que nao refresca, para nao repintar varias vezes).
     refresh_tray(app, shared).map_err(|error| error.to_string())?;
+
+    // Sincroniza resets bonus (banked/promocionais) e dispara notificacoes nativas
+    // apos o refresh do tray, para que consultas de resets nao atrasem o tray.
+    resets::sincronizar_e_notificar(app, paths, shared, &client, &alvos, &hints_codex);
     Ok(())
 }
 
@@ -3486,6 +3578,9 @@ fn collect_codex_metric(
         restante_percentual_7d: weekly_used.map(remaining_percent),
         reset_em_7d: weekly_reset.and_then(timestamp_seconds_to_iso),
         leitura_codex: Some(leitura),
+        resets_disponiveis_codex: payload
+            .rate_limit_reset_credits
+            .and_then(|summary| summary.available_count),
     })
 }
 
@@ -3566,6 +3661,7 @@ fn metrica_do_claude(usuario: &str, payload: ClaudeUsageResponse) -> Result<Usag
             restante_percentual_7d: None,
             reset_em_7d: None,
             leitura_codex: None,
+            resets_disponiveis_codex: None,
         });
     }
 
@@ -3589,6 +3685,7 @@ fn metrica_do_claude(usuario: &str, payload: ClaudeUsageResponse) -> Result<Usag
         restante_percentual_7d: seven_day_utilization.map(remaining_percent),
         reset_em_7d: seven_day_resets_at,
         leitura_codex: None,
+        resets_disponiveis_codex: None,
     })
 }
 
@@ -4254,6 +4351,7 @@ fn build_error_metric(usuario: &str, ferramenta: &str, erro: &str) -> UsageMetri
         restante_percentual_7d: None,
         reset_em_7d: None,
         leitura_codex: None,
+        resets_disponiveis_codex: None,
     }
 }
 
@@ -5104,6 +5202,7 @@ fn remover_conta(
 ) -> Result<(), String> {
     contas::remover(&paths.config_dir, &conta)?;
     lock_snapshot(shared.inner()).metrics.remove(&conta);
+    shared.resets.remover_conta(&conta);
     let _ = refresh_tray(&app, shared.inner());
     Ok(())
 }
@@ -5548,6 +5647,7 @@ mod tests {
             restante_percentual_7d: None,
             reset_em_7d: None,
             leitura_codex: None,
+            resets_disponiveis_codex: None,
         };
         let metrics: BTreeMap<String, UsageMetric> = ["claude:a", "claude:b"]
             .iter()
@@ -5857,6 +5957,7 @@ exit /b 1
             sessao_auto: Mutex::new(SessaoAutoState::default()),
             sessao_auto_codex: sessao_auto_codex::Estado::default(),
             sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
+            resets: resets::EstadoResets::default(),
         });
         // O gatilho do recurso: coleta bem-sucedida da conta do CLI sem janela de sessao.
         {
@@ -5876,6 +5977,7 @@ exit /b 1
                     restante_percentual_7d: None,
                     reset_em_7d: None,
                     leitura_codex: None,
+                    resets_disponiveis_codex: None,
                 },
             );
         }

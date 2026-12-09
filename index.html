@@ -14,6 +14,9 @@
         <div class="brand">AiUsage</div>
         <nav class="nav">
           <button type="button" class="nav-item on" data-view="usage">Uso atual</button>
+          <button type="button" class="nav-item" data-view="resets">
+            <span class="nav-row"><span>Resets</span><span class="nav-resets-badge" id="nav-resets-badge"></span></span>
+          </button>
           <button type="button" class="nav-item" data-view="envio">Envio de dados</button>
           <button type="button" class="nav-item" data-view="dashboard">Dashboard Claude</button>
           <button type="button" class="nav-item" data-view="codex-dashboard">Dashboard Codex</button>
@@ -65,6 +68,20 @@
           <div id="usage-cards"></div>
           <div class="usage-footer">
             <span id="usage-foot" class="foot"></span>
+          </div>
+        </section>
+
+        <!-- ===== Resets ===== -->
+        <section id="view-resets" class="view">
+          <div class="usage-head">
+            <div class="usage-titles">
+              <h1>Resets</h1>
+              <p class="sub" id="resets-sub"></p>
+            </div>
+          </div>
+          <div id="resets-list" class="reset-list"></div>
+          <div class="usage-footer">
+            <span id="resets-foot" class="foot"></span>
           </div>
         </section>
 
@@ -217,6 +234,7 @@
               <button data-stab="gemini">Gemini</button>
               <button data-stab="barra">Barra de tarefas</button>
               <button data-stab="widget">Widget</button>
+              <button data-stab="notificacoes">Notificações</button>
               <button data-stab="servidor">Servidor</button>
             </div>
 
@@ -839,6 +857,58 @@
                       <option value="exato">Hora/data exata (ex.: 14:29 · 22/06, 19:59)</option>
                       <option value="nenhum">Nenhum (ocultar reset)</option>
                     </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Notificações -->
+              <div class="stab stab-notificacoes" data-spanel="notificacoes">
+                <div class="provider-card">
+                  <div class="provider-head">
+                    <span class="provider-logo">
+                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#c9c5bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0" stroke="#d97757"/></svg>
+                    </span>
+                    <div class="provider-title">
+                      <div class="provider-name">Notificações de resets</div>
+                      <div class="provider-sub">Avisos nativos do sistema quando você recebe resets bônus ou eles estão próximos de vencer.</div>
+                    </div>
+                    <label class="switch" title="Habilitar notificações de resets">
+                      <input type="checkbox" id="set-notifHab">
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="provider-body" id="set-notifBody">
+                  <div class="field">
+                    <label class="check"><input type="checkbox" id="set-notifReceber"><span>Avisar ao receber um novo reset</span></label>
+                    <div class="desc">Envia uma notificação assim que um novo reset bônus aparecer em uma conta conectada.</div>
+                  </div>
+                  <div class="field">
+                    <label class="check"><input type="checkbox" id="set-notifVencer"><span>Avisar antes de vencer</span></label>
+                    <div class="desc">Avisa com antecedência para planejar o uso antes de perder o reset.</div>
+                  </div>
+                  <div class="field" id="set-notifDiasWrap">
+                    <label for="set-notifDias">Antecedência do aviso (dias)</label>
+                    <input type="number" id="set-notifDias" min="1" max="30" step="1" value="5">
+                    <div class="desc">Entre 1 e 30 dias antes da data de expiração.</div>
+                  </div>
+                  <div class="field">
+                    <label class="check"><input type="checkbox" id="set-notif24h"><span>Lembrete final 24h antes de vencer</span></label>
+                    <div class="desc">Envia um último aviso quando faltar menos de um dia para o reset expirar.</div>
+                  </div>
+
+                  <hr class="divider">
+
+                  <div class="field">
+                    <label class="check"><input type="checkbox" id="set-notifSom"><span>Tocar som na notificação</span></label>
+                    <div class="desc">Usa o som padrão de notificação do sistema operacional.</div>
+                  </div>
+                  <div class="field">
+                    <div class="inline">
+                      <button type="button" class="btn" id="set-notifTestar">Testar notificação</button>
+                      <span id="set-notifTestarMsg" class="desc"></span>
+                    </div>
                   </div>
                 </div>
               </div>

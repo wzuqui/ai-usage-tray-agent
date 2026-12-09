@@ -59,6 +59,28 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 }
 .nav-item.has-update .nav-update-badge { display: inline-block; }
 
+.nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.nav-resets-badge {
+  display: none;
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  color: #e8e6e1;
+  background: #3a3428;
+  border: 1px solid #594b34;
+}
+.nav-item.has-resets .nav-resets-badge { display: inline-block; }
+
 /* scrollbar-gutter: reserva o espaco da barra de rolagem mesmo sem scroll, para
    a largura do conteudo nao "pular" quando a barra aparece/some. */
 /* A folga de baixo é menor que a de cima: 48px sobrando embaixo faziam a página
@@ -596,6 +618,7 @@ select {
 .stab-codex > .provider-body,
 .stab-claude > .provider-body,
 .stab-gemini > .provider-body,
+.stab-notificacoes > .provider-body,
 .stab-servidor > .provider-body { padding: 0; }
 /* Editor de horários da reabertura automática (aba Claude): campo de hora + um
    chip removível por horário salvo. O campo não estica na .inline (a hora ocupa
@@ -782,6 +805,131 @@ svg.pv-ico { display: block; }
   .uwins.juntas > .uwin + .uwin::before { top: 0; bottom: auto; left: 14px; right: 14px; width: auto; height: 1px; }
 }
 .uprov-name svg.pico { flex: none; }
+
+.ureset-slot { display: inline-flex; flex: none; }
+.ureset-slot:empty { display: none; }
+/* Chip discreto de resets bônus no cabeçalho dos cards de "Uso atual" */
+.ureset-chip {
+  flex: none;
+  appearance: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d9b78a;
+  background: #2a2620;
+  border: 1px solid #4a3f2e;
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.ureset-chip:hover {
+  background: #342e24;
+  border-color: #6b583e;
+  color: #f0d7b5;
+}
+
+/* ===== Tela Resets (somente leitura) ===== */
+.reset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+.reset-card {
+  background: #201f1c;
+  border: 1px solid #34322d;
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reset-card.warn { border-color: #5a4b2a; }
+.reset-card.urgent { border-color: #663830; }
+.reset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.reset-prov {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.reset-prov-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #e8e6e1;
+}
+.reset-conta {
+  font-size: 12px;
+  color: #9a968d;
+  background: #2a2926;
+  border: 1px solid #34322d;
+  border-radius: 999px;
+  padding: 2px 8px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reset-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c9c5bc;
+  background: #2a2926;
+  border: 1px solid #3c3a34;
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.reset-pill.warn {
+  color: #e5c372;
+  background: #2c2618;
+  border-color: #5a4b2a;
+}
+.reset-pill.urgent {
+  color: #eb9383;
+  background: #2d1e1b;
+  border-color: #663830;
+}
+.reset-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e8e6e1;
+}
+.reset-desc {
+  font-size: 13px;
+  color: #9a968d;
+  line-height: 1.45;
+}
+.reset-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  font-size: 13px;
+  color: #c9c5bc;
+  margin-top: 2px;
+}
+.reset-empty {
+  color: #9a968d;
+  font-size: 14px;
+  text-align: center;
+  padding: 28px 18px;
+}
+
+/* Aba Notificações nas Configurações */
+#set-notifDiasWrap { transition: opacity .15s ease; }
+#set-notifDiasWrap.is-off { opacity: .45; }
+#set-notifDias { width: 120px; }
+#set-notifBody > .divider { margin: 2px 0; }
+#set-notifTestarMsg { margin: 0; }
 
 /* ===== Widget da área de trabalho (widget.html) ===== */
 /* Janela OPACA: os cantos arredondados sao feitos pelo DWM na propria janela

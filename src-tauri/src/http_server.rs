@@ -34,6 +34,7 @@ use crate::{read_config, usage_value, RuntimePaths, SharedState};
 /// fora desta lista e' recusado (403), mesmo autenticado.
 const COMANDOS_PERMITIDOS: &[&str] = &[
     "get_usage",
+    "get_resets",
     "force_collect",
     "get_stats",
     "get_codex_stats",
@@ -231,6 +232,7 @@ fn handle_invoke(app: &AppHandle, paths: &RuntimePaths, mut request: Request, cm
 
     let resultado: Value = match cmd {
         "get_usage" => usage_value(paths, &shared),
+        "get_resets" => crate::resets_value(paths, &shared),
         "force_collect" => {
             // "Atualizar agora": forca uma coleta nova (respeitando as regras de
             // envio, igual ao comando nativo) e devolve o uso ja' atualizado.
