@@ -2894,7 +2894,7 @@ fn extrair_conversation_id_agy(raw: &str) -> Option<String> {
 /// Remove a conversa criada pelo disparo automatico ("Oi") via `agy conversations clean -y <id>`,
 /// evitando poluir `agy -c` e `/resume`. Melhor esforco: falhas ou timeout na limpeza sao ignorados.
 fn limpar_conversa_agy(bin: &Path, conversation_id: &str) {
-    let mut command = Command::new(bin);
+    let mut command = gemini_usage::novo_comando_agy(bin);
     command.args(["conversations", "clean", "-y", conversation_id]);
     let _ = executar_cli(command, "Antigravity CLI");
 }
@@ -2907,7 +2907,7 @@ fn run_gemini_session_opener(paths: &RuntimePaths, caminho_cli: &str) -> Result<
     let work_dir = paths.config_dir.join("sessao-auto-gemini");
     let _ = fs::create_dir_all(&work_dir);
 
-    let mut command = Command::new(&bin);
+    let mut command = gemini_usage::novo_comando_agy(&bin);
     // Flags antes do argumento posicional (parser estilo Go do `agy`).
     // `--output-format json` devolve o `conversation_id` para apagarmos a conversa
     // do "Oi" logo depois (equivalente a `cleanup_session_transcripts` do Claude).
@@ -6058,5 +6058,79 @@ exit /b 1
             None
         );
         assert_eq!(extrair_conversation_id_agy("sem json aqui"), None);
+    }
+
+    #[test]
+    fn reabertura_e_limpeza_gemini_desabilitam_auto_update_do_agy() {
+        let base = std::env::temp_dir().join(format!(
+            "ai-usage-tray-agent-teste-agy-opener-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("criar pasta do teste");
+        let registro = base.join("chamadas.txt");
+
+        #[cfg(target_os = "windows")]
+        let falso = {
+            let path = base.join("agy-falso.cmd");
+            let script = format!(
+                "@echo off\r\n\
+                 echo env=%AGY_CLI_DISABLE_AUTO_UPDATE% args=%*>>\"{}\"\r\n\
+                 echo {{\"conversation_id\":\"conv-teste-123\",\"response\":\"Oi\"}}\r\n",
+                registro.display()
+            );
+            fs::write(&path, script).expect("gravar agy falso");
+            path
+        };
+
+        #[cfg(unix)]
+        let falso = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = base.join("agy-falso.sh");
+            let script = format!(
+                "#!/bin/sh\n\
+                 printf 'env=%s args=%s\\n' \"$AGY_CLI_DISABLE_AUTO_UPDATE\" \"$*\" >> \"{}\"\n\
+                 printf '{{\"conversation_id\":\"conv-teste-123\",\"response\":\"Oi\"}}\\n'\n",
+                registro.display()
+            );
+            fs::write(&path, script).expect("gravar agy falso");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .expect("dar permissao de execucao ao agy falso");
+            path
+        };
+
+        let paths = RuntimePaths {
+            config_dir: base.clone(),
+            config_file: base.join("config.json"),
+            logs_dir: base.join("logs"),
+            config_do_cli: Vec::new(),
+            config_codex_cli: None,
+        };
+
+        run_gemini_session_opener(&paths, &falso.to_string_lossy())
+            .expect("reabertura com agy falso deve concluir");
+
+        let gravado = fs::read_to_string(&registro).expect("ler registro das chamadas");
+        let _ = fs::remove_dir_all(&base);
+
+        let linhas: Vec<&str> = gravado.lines().collect();
+        assert_eq!(
+            linhas.len(),
+            2,
+            "esperava disparo (-p) + limpeza (conversations clean), obtido:\n{gravado}"
+        );
+        assert!(
+            linhas[0].contains("env=true")
+                && linhas[0].contains("--output-format json")
+                && linhas[0].contains(&format!("-p {SESSAO_AUTO_MENSAGEM}")),
+            "disparo nao propagou AGY_CLI_DISABLE_AUTO_UPDATE=true: {}",
+            linhas[0]
+        );
+        assert!(
+            linhas[1].contains("env=true")
+                && linhas[1].contains("conversations clean -y conv-teste-123"),
+            "limpeza nao propagou AGY_CLI_DISABLE_AUTO_UPDATE=true: {}",
+            linhas[1]
+        );
     }
 }

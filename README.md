@@ -853,6 +853,10 @@ Gemini:
 - A **reabertura automática** usa o modelo padrão do `agy` (sem fixar modelo no código) e
   remove a conversa criada via `agy conversations clean` (melhor esforço); se um disparo concluir sem abrir a
   janela de 5h (ex.: modelo padrão de outra cota), novas tentativas são pausadas com aviso
+- As chamadas em segundo plano ao `agy` (coleta, reabertura automática e limpeza da conversa)
+  desabilitam o auto-updater do CLI (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), para que o polling
+  não dispare atualizações em background nem abra janelas de console no Windows; ao usar o
+  `agy` manualmente no terminal, o auto-update segue normal
 
 ## Estrutura do projeto
 

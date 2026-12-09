@@ -188,8 +188,20 @@ fn matar_arvore(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn executar_agy(bin: &Path) -> Result<String, String> {
+/// Monta um `Command` para o `agy` com o auto-updater em segundo plano desabilitado.
+///
+/// Sem essa variavel, o `agy` dispara `--bg-updater` a cada 15 minutos mesmo em
+/// chamadas headless (`usage --json`, `-p`, `conversations clean`), e no Windows
+/// o updater invoca `agy --version` sem `CREATE_NO_WINDOW`, fazendo uma janela
+/// de console piscar na tela.
+pub(crate) fn novo_comando_agy(bin: &Path) -> Command {
     let mut command = Command::new(bin);
+    command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    command
+}
+
+fn executar_agy(bin: &Path) -> Result<String, String> {
+    let mut command = novo_comando_agy(bin);
     command
         .args(["usage", "--json"])
         .stdin(Stdio::null())
@@ -678,5 +690,71 @@ mod tests {
             "gemini"
         )
         .is_err());
+    }
+
+    #[test]
+    fn novo_comando_agy_desabilita_auto_update() {
+        let cmd = novo_comando_agy(Path::new("agy"));
+        assert_eq!(cmd.get_program(), "agy");
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE"),
+            Some(std::ffi::OsStr::new("true"))
+        )));
+    }
+
+    #[test]
+    fn executar_agy_envia_disable_auto_update_e_argumentos_esperados() {
+        let base = std::env::temp_dir().join(format!(
+            "ai-usage-tray-agent-teste-agy-usage-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("criar pasta do teste");
+        let registro = base.join("chamada.txt");
+
+        #[cfg(target_os = "windows")]
+        let falso = {
+            let path = base.join("agy-falso.cmd");
+            let script = format!(
+                "@echo off\r\n\
+                 echo env=%AGY_CLI_DISABLE_AUTO_UPDATE% args=%*>>\"{}\"\r\n\
+                 echo {{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[]}}}}}}\r\n",
+                registro.display()
+            );
+            std::fs::write(&path, script).expect("gravar agy falso");
+            path
+        };
+
+        #[cfg(unix)]
+        let falso = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = base.join("agy-falso.sh");
+            let script = format!(
+                "#!/bin/sh\n\
+                 printf 'env=%s args=%s\\n' \"$AGY_CLI_DISABLE_AUTO_UPDATE\" \"$*\" >> \"{}\"\n\
+                 printf '{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[]}}}}}}\\n'\n",
+                registro.display()
+            );
+            std::fs::write(&path, script).expect("gravar agy falso");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("dar permissao de execucao ao agy falso");
+            path
+        };
+
+        let saida = executar_agy(&falso).expect("executar agy falso");
+        assert!(saida.contains("\"SUCCESS\""), "saida inesperada: {saida}");
+
+        let gravado = std::fs::read_to_string(&registro).expect("ler registro da chamada");
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(
+            gravado.contains("env=true"),
+            "executar_agy nao propagou AGY_CLI_DISABLE_AUTO_UPDATE=true: {gravado}"
+        );
+        assert!(
+            gravado.contains("usage --json"),
+            "executar_agy nao passou `usage --json`: {gravado}"
+        );
     }
 }
