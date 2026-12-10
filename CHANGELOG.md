@@ -30,6 +30,11 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Barra de tarefas (Windows): suporte a várias contas do mesmo provedor lado a lado (ex.: Claude Pessoal e Trabalho), com o apelido exibido ao lado do nome e switches individuais em Configurações → Barra de tarefas.
+
+## [0.2.80] - 2026-12-10
+
+### Adicionado
 - Barra de tarefas (Windows): suporte a múltiplos monitores — escolha exibir os indicadores apenas no monitor principal, em todos os monitores ou somente nas telas selecionadas (em Configurações → Barra de tarefas).
 
 ## [0.2.79] - 2026-12-09

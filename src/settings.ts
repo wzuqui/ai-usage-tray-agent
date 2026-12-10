@@ -595,8 +595,7 @@ interface ContaStatus {
   apelido: string | null;
   /// A conta aparece no widget (quando o provedor também está ligado lá).
   mostraNoWidget: boolean;
-  /// É a conta que a barra de tarefas mostra no provedor (uma por provedor; a
-  /// principal, sem escolha).
+  /// A conta aparece na barra de tarefas (quando o provedor também está ligado lá).
   naBarra: boolean;
   /// É a conta enviada ao Loki no provedor (uma por provedor; a principal, sem
   /// escolha).
@@ -686,7 +685,7 @@ function renderContas(p: ProvedorConta): void {
   }
   syncProviderHints();
   renderWidgetContas(p);
-  renderEscolhaContas(p, "barra", (c) => c.naBarra);
+  renderBarraContas(p);
   renderEscolhaContas(p, "envio", (c) => c.enviada);
   if (p === "codex") renderSessaoAutoContas();
 }
@@ -803,10 +802,10 @@ function renderListaContas(p: ProvedorConta, aba: "wdg" | "barra" | "envio", ite
     : "";
 }
 
-/// Abas Barra e Envio: vai uma conta por provedor (a barra mostra uma; o Loki
-/// recebe uma). O cartão lista as contas com um radio para escolher qual; sem
-/// escolha, vem marcada a principal. Ligar o provedor continua no switch de cima.
-function renderEscolhaContas(p: ProvedorConta, aba: "barra" | "envio", marcada: (c: ContaStatus) => boolean): void {
+/// Aba Envio: vai uma conta por provedor ao Loki. O cartão lista as contas com um
+/// radio para escolher qual; sem escolha, vem marcada a principal. Ligar o
+/// provedor continua no switch de cima.
+function renderEscolhaContas(p: ProvedorConta, aba: "envio", marcada: (c: ContaStatus) => boolean): void {
   renderListaContas(p, aba, (c) =>
     `<input type="radio" class="prov-conta-radio" name="${aba}-${p}" data-conta="${escapeHtml(c.chave)}"${marcada(c) ? " checked" : ""}>`);
 }
@@ -815,6 +814,14 @@ function renderEscolhaContas(p: ProvedorConta, aba: "barra" | "envio", marcada: 
 function renderWidgetContas(p: ProvedorConta): void {
   renderListaContas(p, "wdg", (c) =>
     `<span class="switch switch-sm"><input type="checkbox" data-conta="${escapeHtml(c.chave)}"${c.mostraNoWidget !== false ? " checked" : ""}>` +
+    `<span class="switch-track"></span></span>`);
+}
+
+/// Aba Barra de tarefas: um switch por conta (qualquer combinação delas aparece
+/// lado a lado na barra, com o apelido ao lado do nome do provedor).
+function renderBarraContas(p: ProvedorConta): void {
+  renderListaContas(p, "barra", (c) =>
+    `<span class="switch switch-sm"><input type="checkbox" data-conta="${escapeHtml(c.chave)}"${c.naBarra !== false ? " checked" : ""}>` +
     `<span class="switch-track"></span></span>`);
 }
 
@@ -1028,9 +1035,8 @@ function wireContas(p: ProvedorConta): void {
   };
   naLista(`set-wdg${nome}Contas`, (chave, input) =>
     void salvarContaDaAba(p, "set_conta_widget", { conta: chave, mostra: input.checked }, "Falha ao salvar a conta do widget"));
-  naLista(`set-barra${nome}Contas`, (chave, input) => {
-    if (input.checked) void salvarContaDaAba(p, "set_conta_barra", { conta: chave }, "Falha ao escolher a conta da barra");
-  });
+  naLista(`set-barra${nome}Contas`, (chave, input) =>
+    void salvarContaDaAba(p, "set_conta_barra", { conta: chave, mostra: input.checked }, "Falha ao salvar a conta da barra"));
   naLista(`set-envio${nome}Contas`, (chave, input) => {
     if (input.checked) void salvarContaDaAba(p, "set_conta_enviada", { conta: chave }, "Falha ao escolher a conta enviada");
   });

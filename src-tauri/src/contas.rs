@@ -501,6 +501,10 @@ pub struct PrefsConta {
     /// `widget.mostraClaude/Codex` do config.json, que a versao antiga tambem le'.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mostra_no_widget: Option<bool>,
+    /// `Some(false)`: a conta nao aparece na barra de tarefas. Ausente = aparece
+    /// (quando nao ha' escolha legada em `conta_na_barra` para o provedor).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mostra_na_barra: Option<bool>,
     /// `Some(true)`: a sessao automatica abre a janela de 5h desta conta (so' o
     /// Codex usa, por conta). Ausente = desligada: a funcao gasta cota da conta,
     /// entao so' roda com opt-in explicito.
@@ -532,6 +536,35 @@ impl Prefs {
         self.contas
             .get(chave)
             .and_then(|conta| conta.mostra_no_widget)
+            .unwrap_or(true)
+    }
+
+    /// A conta aparece na barra de tarefas do Windows (se o provedor dela tambem
+    /// estiver ligado la'). Suporta varias contas juntas no mesmo provedor; se
+    /// ainda houver escolha legada de conta unica (`conta_na_barra`) sem nenhum
+    /// `mostra_na_barra` gravado para o provedor, preserva aquela escolha.
+    pub fn mostra_na_barra(
+        &self,
+        provedor: Provedor,
+        chave: &str,
+        chaves_do_provedor: &[&str],
+    ) -> bool {
+        let usa_multi = chaves_do_provedor.iter().any(|k| {
+            self.contas
+                .get(*k)
+                .and_then(|conta| conta.mostra_na_barra)
+                .is_some()
+        });
+        if !usa_multi {
+            if let Some(legada) = self.conta_na_barra(provedor) {
+                if chaves_do_provedor.contains(&legada) {
+                    return legada == chave;
+                }
+            }
+        }
+        self.contas
+            .get(chave)
+            .and_then(|conta| conta.mostra_na_barra)
             .unwrap_or(true)
     }
 
@@ -758,9 +791,40 @@ fn definir_escolha(
     gravar_prefs_sem_trava(config_dir, &prefs)
 }
 
-/// Escolhe a conta que a barra de tarefas mostra no provedor dela.
+/// Escolhe a conta que a barra de tarefas mostra no provedor dela (modo legado
+/// de conta unica).
 pub fn definir_conta_na_barra(config_dir: &Path, chave: &str) -> Result<(), String> {
     definir_escolha(config_dir, chave, |prefs| &mut prefs.conta_na_barra)
+}
+
+/// Liga ou desliga uma conta na barra de tarefas do Windows (permite exibir
+/// varias contas do mesmo provedor lado a lado). Se havia escolha legada em
+/// `conta_na_barra` para o provedor, migra o estado das demais contas antes de
+/// remover o campo legado.
+pub fn definir_mostra_na_barra(config_dir: &Path, chave: &str, mostra: bool) -> Result<(), String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    if let Some(provedor) = Provedor::da_chave(chave) {
+        if let Some(legada) = prefs.conta_na_barra.remove(provedor.chave()) {
+            let contas = listar_sem_trava(config_dir, provedor);
+            if contas.iter().any(|c| c.chave == legada) {
+                for outra in &contas {
+                    if outra.chave != chave && outra.chave != legada {
+                        let entry = prefs.contas.entry(outra.chave.clone()).or_default();
+                        if entry.mostra_na_barra.is_none() {
+                            entry.mostra_na_barra = Some(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let conta = prefs.contas.entry(chave.to_string()).or_default();
+    conta.mostra_na_barra = (!mostra).then_some(false);
+    if *conta == PrefsConta::default() {
+        prefs.contas.remove(chave);
+    }
+    gravar_prefs_sem_trava(config_dir, &prefs)
 }
 
 /// Escolhe a conta enviada ao Loki no provedor dela.
@@ -1210,5 +1274,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(invalido.modo, "principal");
+    }
+
+    #[test]
+    fn mostra_na_barra_permite_varias_contas_e_migra_legado() {
+        let dir = pasta("barra-multi-contas");
+        let chaves = ["claude:a", "claude:b"];
+
+        // Padrao: ambas as contas aparecem na barra.
+        let inicial = ler_prefs(&dir);
+        assert!(inicial.mostra_na_barra(Provedor::Claude, "claude:a", &chaves));
+        assert!(inicial.mostra_na_barra(Provedor::Claude, "claude:b", &chaves));
+
+        // Desligar uma conta mantem a outra ligada.
+        definir_mostra_na_barra(&dir, "claude:b", false).unwrap();
+        let prefs = ler_prefs(&dir);
+        assert!(prefs.mostra_na_barra(Provedor::Claude, "claude:a", &chaves));
+        assert!(!prefs.mostra_na_barra(Provedor::Claude, "claude:b", &chaves));
+
+        // Religa a segunda: ambas aparecem de novo e o registro vazio sai do arquivo.
+        definir_mostra_na_barra(&dir, "claude:b", true).unwrap();
+        assert_eq!(ler_prefs(&dir), Prefs::default());
+
+        // Retrocompatibilidade: escolha legada em `conta_na_barra` mostra so' a escolhida.
+        definir_conta_na_barra(&dir, "claude:b").unwrap();
+        let legado = ler_prefs(&dir);
+        assert!(!legado.mostra_na_barra(Provedor::Claude, "claude:a", &chaves));
+        assert!(legado.mostra_na_barra(Provedor::Claude, "claude:b", &chaves));
+
+        // Ligar a outra conta via novo comando remove o legado e exibe ambas.
+        definir_mostra_na_barra(&dir, "claude:a", true).unwrap();
+        let migrado = ler_prefs(&dir);
+        assert_eq!(migrado.conta_na_barra(Provedor::Claude), None);
+        assert!(migrado.mostra_na_barra(Provedor::Claude, "claude:a", &chaves));
+        assert!(migrado.mostra_na_barra(Provedor::Claude, "claude:b", &chaves));
     }
 }
