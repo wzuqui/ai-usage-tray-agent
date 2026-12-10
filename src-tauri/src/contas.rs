@@ -41,7 +41,7 @@ pub const MAX_CONTAS_POR_PROVEDOR: usize = 2;
 /// valor em `settings.ts` (`MAX_APELIDO`), no `maxlength` do campo.
 pub const MAX_APELIDO: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Provedor {
     Claude,
     Codex,
@@ -368,6 +368,11 @@ pub struct Prefs {
     /// anteriores.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub barra_monitores: Option<BarraMonitoresConfig>,
+    /// Envio ao Loki dos tokens gastos por conta e pasta (`tokens_projeto`). Mora
+    /// em `contas.json` para manter `config.json` compativel com versoes
+    /// anteriores. Ausente = desligado (opt-in: expoe nomes de pastas).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub envio_tokens_projeto: Option<bool>,
 }
 
 /// Preferencia de monitores para o indicador da barra de tarefas do Windows.
@@ -598,6 +603,11 @@ impl Prefs {
         self.resets_notif_estado.clone().unwrap_or_default()
     }
 
+    /// Envio dos tokens por conta e pasta ao Loki (padrao: desligado).
+    pub fn envio_tokens_projeto(&self) -> bool {
+        self.envio_tokens_projeto.unwrap_or(false)
+    }
+
     /// Preferencias de monitores da barra de tarefas (normalizadas).
     pub fn barra_monitores(&self) -> BarraMonitoresConfig {
         let mut cfg = self.barra_monitores.clone().unwrap_or_default();
@@ -728,6 +738,14 @@ pub fn definir_gemini_envio(config_dir: &Path, enviar: bool) -> Result<(), Strin
     let mut gemini = prefs.gemini();
     gemini.enviar_loki = enviar;
     prefs.gemini = Some(gemini);
+    gravar_prefs_sem_trava(config_dir, &prefs)
+}
+
+/// Liga ou desliga o envio dos tokens por conta e pasta ao Loki.
+pub fn definir_envio_tokens_projeto(config_dir: &Path, enviar: bool) -> Result<(), String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    prefs.envio_tokens_projeto = enviar.then_some(true);
     gravar_prefs_sem_trava(config_dir, &prefs)
 }
 

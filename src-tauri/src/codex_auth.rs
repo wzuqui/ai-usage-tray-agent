@@ -434,6 +434,16 @@ pub fn identity(path: &Path) -> Option<(String, Option<String>)> {
     Some((identity_of(&auth), auth.email.clone()))
 }
 
+/// `account_id` do ChatGPT da conta gravada em `path` (o mesmo que o Codex CLI
+/// grava como `creator_account_id` nas sessoes), ou `None` sem login valido.
+pub fn account_id(path: &Path) -> Option<String> {
+    read_stored(path)
+        .filter(has_access_token)?
+        .tokens
+        .account_id
+        .filter(|id| !id.trim().is_empty())
+}
+
 fn has_access_token(auth: &StoredAuth) -> bool {
     auth.tokens
         .access_token

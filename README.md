@@ -162,6 +162,53 @@ Vai **uma conta por provedor** (um stream por provedor): a escolhida na aba **En
 Configurações ou, sem escolha, a principal. Uma conta sem limites de uso (ex.: Claude no
 plano gratuito, cuja API não traz nenhuma janela) não é enviada.
 
+### Tokens por projeto (opcional)
+
+Com **Enviar tokens por projeto** ligado (aba **Envio**; `envioTokensProjeto` no
+`contas.json`, desligado por padrão), o app também envia quantos tokens cada **conta**
+gastou em cada **pasta**, lidos dos transcripts locais dos CLIs:
+
+| Provedor | Arquivos | Pasta | Conta |
+|---|---|---|---|
+| Claude | `projects/**/*.jsonl` de `~/.claude`, de cada perfil `~/.claude-*` e do `CLAUDE_CONFIG_DIR` | `cwd` | `organizationUuid` das linhas `session-owner` (subagentes herdam da sessão) |
+| Codex | `~/.codex/sessions/**/rollout-*.jsonl` | `cwd` do `session_meta` | `creator_account_id` do `session_meta` |
+| Gemini | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` | `workspace` do `history.jsonl` | a única conta Gemini |
+
+O projeto é o nome da pasta onde a **sessão começou** (entrar numa subpasta no meio da
+sessão não cria outro projeto). A conta é casada com as contas conectadas no app (org do Claude, `account_id` do Codex)
+e vai com o apelido, senão o e-mail; uma sessão de conta não conectada vai como
+`"desconhecida"`. Só conta o que rodou **nesta máquina** e só o consumo **a partir de
+quando a opção foi ligada** (sem histórico). A leitura é incremental (estado em
+`tokens-projeto.json`), roda no máximo a cada 60s e respeita a pausa e o "Enviar ao
+Loki" de cada provedor; se o push falhar, o mesmo trecho vai de novo no ciclo seguinte.
+
+Stream separado do da cota, para as consultas existentes não pegarem estas linhas:
+
+- Labels: `app = "ai-usage-tray-agent-tokens"`, `usuario`, `ferramenta`, `host`
+- Uma linha por conta + pasta + modelo com consumo no período:
+
+```json
+{
+  "conta": "Pessoal",
+  "projeto": "AiUsageTrayAgent",
+  "modelo": "claude-opus-5-5",
+  "entrada": 1200,
+  "saida": 3400,
+  "cache_leitura": 250000,
+  "cache_escrita": 12000,
+  "total": 266600
+}
+```
+
+`entrada` não inclui o cache (no Codex o cache é descontado do `input_tokens`), então os
+quatro campos somam `total`. Exemplo no Grafana (tokens por pasta e conta no período):
+
+```logql
+sum by (ferramenta, conta, projeto) (
+  sum_over_time({app="ai-usage-tray-agent-tokens"} | json | unwrap total [$__interval])
+)
+```
+
 ## Tray (ícone na bandeja)
 
 - **Clique esquerdo** no ícone: abre a janela do app (Dashboard/Configurações).
@@ -338,7 +385,9 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
 
 - **Geral**: `intervaloSegundos` e **Iniciar com o sistema** (autostart) — o
   autostart não fica no `config.json`, é gerenciado pelo `tauri-plugin-autostart`.
-- **Envio**: `usuario` (Nome de exibição), `loki.url` e o **Enviar ao Loki** por
+- **Envio**: **Enviar ao Loki** geral (desligado = envio pausado, a mesma pausa da tela
+  Envio de dados e do tray), **Enviar tokens por projeto** (ver "Tokens por projeto"),
+  `usuario` (Nome de exibição), `loki.url` e o **Enviar ao Loki** por
   provedor (`envio.codex`, `envio.claude` e Gemini, como interruptores) — avisa quando o
   provedor está desativado ou sem credenciais/CLI, mas o interruptor segue operável. Com
   duas contas no provedor, o cartão dele lista as contas para escolher **qual é
@@ -912,6 +961,7 @@ src-tauri/
     usage_dashboard.rs # coleta as estatisticas do dashboard (Claude, arquivos locais)
     codex_dashboard.rs # historico diario de uso do Codex (API wham, get_codex_stats)
     gemini_dashboard.rs # coleta as estatisticas do dashboard (Gemini / agy, transcripts locais)
+    tokens_projeto.rs  # tokens por provedor + conta + pasta, lidos dos transcripts locais (envio ao Loki)
     contas.rs          # varias contas por provedor: arquivos (principal no legado, extras em contas/),
                        # preferencias em contas.json, principal/remocao e dedupe por identidade
     codex_auth.rs      # login do Codex pelo navegador (OAuth+PKCE), refresh dos tokens e

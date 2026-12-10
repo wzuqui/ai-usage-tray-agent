@@ -28,6 +28,15 @@ interface SendPayload {
   restante_percentual_7d?: number | null;
   reset_em_7d?: string | null;
   grupo?: string;
+  // Envio de tokens por projeto: uma linha por conta + pasta + modelo.
+  tipo?: string;
+  linhas?: TokensLinha[];
+}
+interface TokensLinha {
+  conta: string;
+  projeto: string;
+  modelo: string;
+  total: number;
 }
 interface SendLogEntry {
   timestamp: string;
@@ -89,6 +98,7 @@ const nameFor = (ferramenta: string): string =>
 /// para inspecionar exatamente o que foi enviado. "" quando não há payload.
 function renderPayload(p: SendPayload | null | undefined): string {
   if (!p) return "";
+  if (p.tipo === "tokens") return renderTokens(p);
   // Cada janela mostra seu próprio reset (sessão = reset_em, semanal = reset_em_7d).
   const resetTxt = (iso: string | null | undefined): string =>
     iso ? ` (reset ${escapeHtml(fmtLogTime(iso))})` : "";
@@ -100,6 +110,32 @@ function renderPayload(p: SendPayload | null | undefined): string {
   if (!parts.length) return "";
   const raw = escapeHtml(JSON.stringify(p));
   return `<div class="envio-log-payload" title="${raw}">${parts.join(" · ")}</div>`;
+}
+
+/// Resumo do envio de tokens por projeto: total e as pastas (com a conta), com o
+/// payload cru no `title`.
+function renderTokens(p: SendPayload): string {
+  const linhas = p.linhas ?? [];
+  if (!linhas.length) return "";
+  const total = linhas.reduce((soma, l) => soma + (l.total || 0), 0);
+  const porPasta = new Map<string, number>();
+  for (const l of linhas) {
+    const chave = `${l.projeto} (${l.conta})`;
+    porPasta.set(chave, (porPasta.get(chave) ?? 0) + (l.total || 0));
+  }
+  const pastas = [...porPasta.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([nome, n]) => `${escapeHtml(nome)}: ${fmtTokens(n)}`)
+    .join(" · ");
+  const raw = escapeHtml(JSON.stringify(p));
+  return `<div class="envio-log-payload" title="${raw}">Tokens: <strong>${fmtTokens(total)}</strong> · ${pastas}</div>`;
+}
+
+/// Tokens em formato curto: 950, 12,3 mil, 1,2 mi.
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+  if (n >= 1_000) return `${(n / 1_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  return String(n);
 }
 
 /// Texto dinâmico do próximo envio automático: conta regressiva dentro do

@@ -22,6 +22,7 @@ mod gemini_usage;
 mod http_server;
 mod resets;
 mod sessao_auto_codex;
+mod tokens_projeto;
 mod usage_dashboard;
 
 #[cfg(target_os = "windows")]
@@ -811,6 +812,7 @@ pub fn run() {
             get_envio_state,
             set_envio_paused,
             set_envio_provider,
+            set_envio_tokens_projeto,
             clear_send_log,
             set_usage_chart,
             set_contas_ordem,
@@ -1485,6 +1487,7 @@ fn envio_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
             "enviar": gemini.enviar_loki,
             "conta": Value::Null,
         },
+        "tokensProjeto": prefs.envio_tokens_projeto(),
         "log": log,
     })
 }
@@ -1566,6 +1569,22 @@ fn set_envio_provider(
         other => return Err(format!("provider desconhecido: {other}")),
     }
     let _ = refresh_tray(&app, shared.inner());
+    Ok(envio_value(paths.inner(), shared.inner()))
+}
+
+/// Liga/desliga o envio ao Loki dos tokens gastos por conta e pasta (ver
+/// `tokens_projeto`). Desligar apaga o estado da leitura: ao religar, vale so' o
+/// consumo dali em diante. Devolve o estado ja' atualizado.
+#[tauri::command]
+fn set_envio_tokens_projeto(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+    enviar: bool,
+) -> Result<Value, String> {
+    contas::definir_envio_tokens_projeto(&paths.config_dir, enviar)?;
+    if !enviar {
+        tokens_projeto::esquecer(&paths.config_dir);
+    }
     Ok(envio_value(paths.inner(), shared.inner()))
 }
 
@@ -2442,6 +2461,9 @@ fn run_collection_cycle<R: Runtime>(
             grupo_loki,
         );
     }
+
+    // Tokens gastos por conta e pasta (transcripts locais), se ligado.
+    had_error |= enviar_tokens_projeto(app, paths, shared, &client, &config, &prefs, paused);
 
     if alvos.is_empty() {
         record_runtime_error(app, "Nenhum provider habilitado.");
@@ -3811,6 +3833,193 @@ fn send_metric_to_loki(
 
     if response.status().is_success() {
         Ok(body)
+    } else {
+        Err(format!("Loki retornou status HTTP {}.", response.status()))
+    }
+}
+
+/// Intervalo minimo entre leituras dos transcripts para o envio de tokens por
+/// pasta. A coleta pode rodar a cada 5s; varrer as pastas de transcripts nesse
+/// ritmo seria desperdicio, e um minuto de granularidade basta para o Grafana.
+const TOKENS_PROJETO_INTERVALO_MIN: u64 = 60;
+
+/// Rotulo de uma conta no envio de tokens por pasta: apelido, senao e-mail.
+fn rotulo_da_conta(prefs: &contas::Prefs, conta: &contas::Conta) -> String {
+    prefs
+        .apelido(&conta.chave)
+        .map(str::to_string)
+        .or_else(|| conta.email.clone())
+        .unwrap_or_else(|| conta.chave.clone())
+}
+
+/// Contas conectadas no app, pelo identificador que aparece nos transcripts.
+fn contas_dos_transcripts(config_dir: &Path, prefs: &contas::Prefs) -> tokens_projeto::Contas {
+    let mut mapa = tokens_projeto::Contas {
+        gemini: "principal".to_string(),
+        ..Default::default()
+    };
+    for conta in contas::listar(config_dir, Provedor::Claude) {
+        if let Some(org) = claude_auth::organization_id(&conta.arquivo) {
+            mapa.claude
+                .entry(org)
+                .or_insert_with(|| rotulo_da_conta(prefs, &conta));
+        }
+    }
+    for conta in contas::listar(config_dir, Provedor::Codex) {
+        if let Some(id) = codex_auth::account_id(&conta.arquivo) {
+            mapa.codex
+                .entry(id)
+                .or_insert_with(|| rotulo_da_conta(prefs, &conta));
+        }
+    }
+    mapa
+}
+
+/// Le' os transcripts locais e envia ao Loki os tokens gastos desde o ultimo
+/// envio, por provedor + conta + pasta + modelo (ver `tokens_projeto`). Desligado
+/// (aba Envio), apaga o estado da leitura. Pausado, sem URL ou com o envio do
+/// provedor desligado, o gasto do periodo e' descartado (nao acumula para depois).
+/// Se o envio falhar, o estado nao avanca e o trecho vai de novo no proximo ciclo.
+/// Retorna `true` se houve erro.
+#[allow(clippy::too_many_arguments)]
+fn enviar_tokens_projeto<R: Runtime>(
+    app: &AppHandle<R>,
+    paths: &RuntimePaths,
+    shared: &Arc<SharedState>,
+    client: &Client,
+    config: &AppConfig,
+    prefs: &contas::Prefs,
+    paused: bool,
+) -> bool {
+    static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
+    if !prefs.envio_tokens_projeto() {
+        tokens_projeto::esquecer(&paths.config_dir);
+        return false;
+    }
+    {
+        let mut ultima = ULTIMA
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let intervalo = config.intervalo_segundos.max(TOKENS_PROJETO_INTERVALO_MIN);
+        if ultima.is_some_and(|t| t.elapsed() < Duration::from_secs(intervalo)) {
+            return false;
+        }
+        *ultima = Some(Instant::now());
+    }
+
+    let contas_map = contas_dos_transcripts(&paths.config_dir, prefs);
+    let agora = Utc::now();
+    let leitura = tokens_projeto::ler(
+        &paths.config_dir,
+        &tokens_projeto::Fontes::padrao(),
+        &contas_map,
+        agora,
+    );
+    let permitido = |provedor: Provedor| {
+        !paused
+            && !config.loki.url.trim().is_empty()
+            && match provedor {
+                Provedor::Claude => config.envio.claude,
+                Provedor::Codex => config.envio.codex,
+                Provedor::Gemini => prefs.gemini().enviar_loki,
+            }
+    };
+    let mut por_provedor: BTreeMap<Provedor, Vec<Value>> = BTreeMap::new();
+    for (chave, tokens) in &leitura.agregado {
+        if permitido(chave.provedor) {
+            por_provedor
+                .entry(chave.provedor)
+                .or_default()
+                .push(tokens_projeto::corpo(chave, tokens));
+        }
+    }
+    if por_provedor.is_empty() {
+        let _ = tokens_projeto::confirmar(&paths.config_dir, &leitura);
+        return false;
+    }
+
+    match send_tokens_to_loki(client, config, &por_provedor, &agora.to_rfc3339()) {
+        Ok(()) => {
+            if let Err(error) = tokens_projeto::confirmar(&paths.config_dir, &leitura) {
+                let _ = append_log_line(
+                    paths,
+                    "error",
+                    "Falha ao gravar o estado do envio de tokens por pasta.",
+                    Some(json!({ "error": error })),
+                );
+            }
+            for (provedor, linhas) in por_provedor {
+                let _ = append_log_line(
+                    paths,
+                    "info",
+                    "Tokens por pasta enviados para o Loki.",
+                    Some(json!({ "ferramenta": provedor.chave(), "linhas": linhas.len() })),
+                );
+                push_send_log(
+                    shared,
+                    provedor.chave(),
+                    "sucesso",
+                    None,
+                    Some(json!({ "tipo": "tokens", "linhas": linhas })),
+                );
+            }
+            mark_success(shared);
+            false
+        }
+        Err(error) => {
+            let _ = append_log_line(
+                paths,
+                "error",
+                "Falha ao enviar tokens por pasta para o Loki.",
+                Some(json!({ "error": error })),
+            );
+            for provedor in por_provedor.keys() {
+                push_send_log(shared, provedor.chave(), "falha", Some(error.clone()), None);
+            }
+            record_runtime_error(app, &error);
+            true
+        }
+    }
+}
+
+/// Envia ao Loki as linhas de tokens por pasta: um stream por provedor, com
+/// `app="ai-usage-tray-agent-tokens"` (separado do stream da cota, para as
+/// consultas existentes, que fazem `unwrap uso_percentual`, nao pegarem estas
+/// linhas). Todas as linhas levam o mesmo horario (o da leitura).
+fn send_tokens_to_loki(
+    client: &Client,
+    config: &AppConfig,
+    por_provedor: &BTreeMap<Provedor, Vec<Value>>,
+    coletado_em: &str,
+) -> Result<(), String> {
+    let timestamp_nanos = iso_to_nanos(coletado_em)?;
+    let usuario = normalized_user(&config.usuario);
+    let host = host_name();
+    let streams: Vec<Value> = por_provedor
+        .iter()
+        .map(|(provedor, linhas)| {
+            json!({
+                "stream": {
+                    "app": "ai-usage-tray-agent-tokens",
+                    "usuario": usuario,
+                    "ferramenta": provedor.chave(),
+                    "host": host
+                },
+                "values": linhas
+                    .iter()
+                    .map(|linha| json!([timestamp_nanos, linha.to_string()]))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let response = client
+        .post(config.loki.url.trim())
+        .header("content-type", "application/json")
+        .json(&json!({ "streams": streams }))
+        .send()
+        .map_err(|error| format!("Falha HTTP ao enviar para Loki: {error}"))?;
+    if response.status().is_success() {
+        Ok(())
     } else {
         Err(format!("Loki retornou status HTTP {}.", response.status()))
     }
