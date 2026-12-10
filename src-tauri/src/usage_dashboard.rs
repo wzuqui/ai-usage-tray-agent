@@ -2,6 +2,15 @@
 // Replica o painel do Claude Desktop lendo as mesmas fontes:
 //   1. ~/.claude/projects/**/*.jsonl  — transcripts vivos (~últimos 30 dias; o cleanup apaga os antigos)
 //   2. ~/.claude/stats-cache.json     — baseline histórico consolidado antes do cleanup
+// O mesmo para cada perfil lado a lado (`~/.claude-<nome>`, usado com
+// `CLAUDE_CONFIG_DIR`): cada pasta tem os transcripts e o baseline dela.
+//
+// Filtro por conta: cada transcript diz a conta da sessão nas linhas
+// `session-owner` (`organizationUuid`); subagentes herdam a da sessão. O baseline
+// não diz a conta, então só entra na visão "todas as contas".
+//
+// Projeto = nome da pasta onde a sessão começou (o primeiro `cwd` do arquivo), a
+// mesma regra do envio de tokens por projeto ao Loki.
 // Para bater com o Desktop, a contagem NÃO deduplica linhas repetidas de message.id
 // (sessões retomadas copiam linhas pro novo arquivo) — é assim que o app oficial conta.
 // Os dados sao expostos ao frontend pelo comando Tauri `get_stats` (IPC); a UI
@@ -56,6 +65,8 @@ struct FileAgg {
     days: HashMap<String, DayStats>,
     // (session_id, primeiro timestamp visto neste arquivo)
     sessions: Vec<(String, String)>,
+    // Org da conta dona da sessão (ultima linha `session-owner`), se o arquivo diz.
+    owner: Option<String>,
 }
 
 struct CacheEntry {
@@ -67,8 +78,13 @@ struct CacheEntry {
 static FILE_CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn claude_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".claude"))
+/// Pastas de configuração do Claude Code (a padrão e os perfis), cada uma com os
+/// seus `projects/` e `stats-cache.json`.
+fn claude_dirs() -> Vec<PathBuf> {
+    crate::tokens_projeto::pastas_claude(dirs::home_dir().as_deref())
+        .into_iter()
+        .filter_map(|projects| projects.parent().map(Path::to_path_buf))
+        .collect()
 }
 
 fn local_date(ts: &str) -> Option<String> {
@@ -80,6 +96,8 @@ fn local_date(ts: &str) -> Option<String> {
 fn parse_transcript(text: &str) -> FileAgg {
     let mut agg = FileAgg::default();
     let mut first_ts_by_session: HashMap<String, String> = HashMap::new();
+    // Projeto da sessão: o primeiro `cwd` do arquivo.
+    let mut proj: Option<String> = None;
 
     for line in text.lines() {
         if line.is_empty() {
@@ -89,8 +107,20 @@ fn parse_transcript(text: &str) -> FileAgg {
             continue;
         };
         let kind = o.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "session-owner" {
+            if let Some(org) = o.get("organizationUuid").and_then(Value::as_str) {
+                agg.owner = Some(org.to_string());
+            }
+            continue;
+        }
         if kind != "user" && kind != "assistant" {
             continue;
+        }
+        if proj.is_none() {
+            proj = o
+                .get("cwd")
+                .and_then(Value::as_str)
+                .and_then(crate::tokens_projeto::nome_da_pasta);
         }
         let Some(ts) = o.get("timestamp").and_then(Value::as_str) else {
             continue;
@@ -98,13 +128,6 @@ fn parse_transcript(text: &str) -> FileAgg {
         let Some(date) = local_date(ts) else {
             continue;
         };
-
-        // Projeto = basename do cwd (ex.: "C:\...\ai-usage-tray-agent" → "ai-usage-tray-agent").
-        let proj = o
-            .get("cwd")
-            .and_then(Value::as_str)
-            .and_then(|c| c.rsplit(['\\', '/']).find(|s| !s.is_empty()))
-            .map(|s| s.to_string());
 
         if let Some(session_id) = o.get("sessionId").and_then(Value::as_str) {
             let is_sidechain = o
@@ -284,14 +307,43 @@ fn load_baseline(claude_dir: &Path) -> Option<Baseline> {
     })
 }
 
-pub(crate) fn collect_stats() -> Value {
-    let started = Instant::now();
-    let Some(claude_dir) = claude_dir() else {
-        return json!({ "error": "home dir nao encontrada" });
-    };
+/// Soma um dia no outro (modelos, ferramentas e projetos inclusive).
+fn somar_dia(acc: &mut DayStats, src: &DayStats) {
+    acc.msgs += src.msgs;
+    acc.user_msgs += src.user_msgs;
+    acc.tools += src.tools;
+    acc.sessions += src.sessions;
+    for (model, totals) in &src.models {
+        let m = acc.models.entry(model.clone()).or_default();
+        m.input += totals.input;
+        m.out += totals.out;
+        m.cache_read += totals.cache_read;
+        m.cache_create += totals.cache_create;
+    }
+    for (name, count) in &src.tools_by_name {
+        *acc.tools_by_name.entry(name.clone()).or_default() += count;
+    }
+    for (name, proj) in &src.projects {
+        let p = acc.projects.entry(name.clone()).or_default();
+        p.msgs += proj.msgs;
+        p.tokens += proj.tokens;
+    }
+}
 
-    let mut files = Vec::new();
-    list_jsonl_files(&claude_dir.join("projects"), &mut files);
+/// Estatísticas do Claude Code nesta máquina, de todas as pastas de configuração.
+/// `conta_org` filtra pela org da conta dona de cada sessão (`None` = todas as
+/// contas, com o baseline histórico de cada pasta).
+pub(crate) fn collect_stats(conta_org: Option<&str>) -> Value {
+    let started = Instant::now();
+    let pastas: Vec<(PathBuf, Vec<PathBuf>)> = claude_dirs()
+        .into_iter()
+        .map(|dir| {
+            let mut files = Vec::new();
+            list_jsonl_files(&dir.join("projects"), &mut files);
+            (dir, files)
+        })
+        .collect();
+    let all_files: Vec<&PathBuf> = pastas.iter().flat_map(|(_, files)| files).collect();
 
     let mut reparsed = 0usize;
     {
@@ -301,21 +353,21 @@ pub(crate) fn collect_stats() -> Value {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        for file in &files {
+        for file in &all_files {
             let Ok(meta) = fs::metadata(file) else {
                 continue;
             };
             let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             let size = meta.len();
             let fresh = cache
-                .get(file)
+                .get(*file)
                 .is_some_and(|entry| entry.mtime == mtime && entry.size == size);
             if fresh {
                 continue;
             }
             let text = fs::read_to_string(file).unwrap_or_default();
             cache.insert(
-                file.clone(),
+                (*file).clone(),
                 CacheEntry {
                     mtime,
                     size,
@@ -326,50 +378,67 @@ pub(crate) fn collect_stats() -> Value {
         }
 
         // remove do cache arquivos que sumiram
-        cache.retain(|path, _| files.contains(path));
+        cache.retain(|path, _| all_files.contains(&path));
     }
 
-    let baseline = load_baseline(&claude_dir);
-    let cutoff = baseline
-        .as_ref()
-        .map(|value| value.last_computed_date.clone())
-        .unwrap_or_default();
+    let mut days: HashMap<String, DayStats> = HashMap::new();
+    let mut sessions: Vec<Value> = Vec::new();
+    let mut baselines: Vec<Value> = Vec::new();
 
-    // dias ≤ lastComputedDate vêm do baseline (consolidado); posteriores, dos transcripts
-    let mut days: HashMap<String, DayStats> = baseline
-        .as_ref()
-        .map(|value| value.days.clone())
-        .unwrap_or_default();
-    let mut session_first_ts: HashMap<String, String> = HashMap::new();
+    let cache = FILE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Conta do arquivo: a dele, senão (subagente) a da sessão.
+    let dono = |file: &Path| -> Option<String> {
+        let entry = cache.get(file)?;
+        entry.agg.owner.clone().or_else(|| {
+            let sessao = crate::tokens_projeto::transcript_da_sessao(file)?;
+            cache.get(&sessao)?.agg.owner.clone()
+        })
+    };
 
-    {
-        let cache = FILE_CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for entry in cache.values() {
+    for (dir, files) in &pastas {
+        // O baseline não diz a conta: só entra na visão de todas as contas.
+        let baseline = if conta_org.is_none() {
+            load_baseline(dir)
+        } else {
+            None
+        };
+        let cutoff = baseline
+            .as_ref()
+            .map(|value| value.last_computed_date.clone())
+            .unwrap_or_default();
+
+        // dias ≤ lastComputedDate vêm do baseline (consolidado); posteriores, dos transcripts
+        if let Some(baseline) = &baseline {
+            for (date, day) in &baseline.days {
+                somar_dia(days.entry(date.clone()).or_default(), day);
+                // sessões do baseline entram sem hora (a hora agregada vem de hourCounts)
+                for _ in 0..day.sessions {
+                    sessions.push(json!({ "date": date, "hour": Value::Null }));
+                }
+            }
+            baselines.push(json!({
+                "lastComputedDate": baseline.last_computed_date,
+                "hourCounts": baseline.hour_counts,
+            }));
+        }
+
+        let mut session_first_ts: HashMap<String, String> = HashMap::new();
+        for file in files {
+            let Some(entry) = cache.get(file) else {
+                continue;
+            };
+            if let Some(org) = conta_org {
+                if dono(file).as_deref() != Some(org) {
+                    continue;
+                }
+            }
             for (date, src) in &entry.agg.days {
                 if date.as_str() <= cutoff.as_str() {
                     continue; // já consolidado no baseline
                 }
-                let day = days.entry(date.clone()).or_default();
-                day.msgs += src.msgs;
-                day.user_msgs += src.user_msgs;
-                day.tools += src.tools;
-                for (model, totals) in &src.models {
-                    let acc = day.models.entry(model.clone()).or_default();
-                    acc.input += totals.input;
-                    acc.out += totals.out;
-                    acc.cache_read += totals.cache_read;
-                    acc.cache_create += totals.cache_create;
-                }
-                for (name, count) in &src.tools_by_name {
-                    *day.tools_by_name.entry(name.clone()).or_default() += count;
-                }
-                for (name, proj) in &src.projects {
-                    let acc = day.projects.entry(name.clone()).or_default();
-                    acc.msgs += proj.msgs;
-                    acc.tokens += proj.tokens;
-                }
+                somar_dia(days.entry(date.clone()).or_default(), src);
             }
             for (session_id, ts) in &entry.agg.sessions {
                 session_first_ts
@@ -382,30 +451,22 @@ pub(crate) fn collect_stats() -> Value {
                     .or_insert_with(|| ts.clone());
             }
         }
-    }
 
-    let mut sessions: Vec<Value> = Vec::new();
-    for ts in session_first_ts.values() {
-        let Some(date) = local_date(ts) else {
-            continue;
-        };
-        if date.as_str() <= cutoff.as_str() {
-            continue; // sessões antigas já estão no baseline
-        }
-        let hour = DateTime::parse_from_rfc3339(ts)
-            .map(|value| value.with_timezone(&Local).hour())
-            .unwrap_or(0);
-        days.entry(date.clone()).or_default().sessions += 1;
-        sessions.push(json!({ "date": date, "hour": hour }));
-    }
-    // sessões do baseline entram sem hora (a hora agregada vem de hourCounts)
-    if let Some(baseline) = &baseline {
-        for (date, day) in &baseline.days {
-            for _ in 0..day.sessions {
-                sessions.push(json!({ "date": date, "hour": Value::Null }));
+        for ts in session_first_ts.values() {
+            let Some(date) = local_date(ts) else {
+                continue;
+            };
+            if date.as_str() <= cutoff.as_str() {
+                continue; // sessões antigas já estão no baseline
             }
+            let hour = DateTime::parse_from_rfc3339(ts)
+                .map(|value| value.with_timezone(&Local).hour())
+                .unwrap_or(0);
+            days.entry(date.clone()).or_default().sessions += 1;
+            sessions.push(json!({ "date": date, "hour": hour }));
         }
     }
+    drop(cache);
 
     let mut days_arr: Vec<Value> = days
         .into_iter()
@@ -425,23 +486,12 @@ pub(crate) fn collect_stats() -> Value {
     json!({
         "generatedAt": Local::now().to_rfc3339(),
         "parseMs": started.elapsed().as_millis() as u64,
-        "files": files.len(),
+        "files": all_files.len(),
         "reparsed": reparsed,
-        "baseline": baseline.as_ref().map(|value| json!({
-            "lastComputedDate": value.last_computed_date,
-            "hourCounts": value.hour_counts,
-        })),
+        "baseline": baselines,
         "days": days_arr,
         "sessions": sessions,
     })
-}
-
-/// Comando IPC consumido pela webview do dashboard. Roda como `async` para sair
-/// da thread principal; a coleta em si e' sincrona (fs + parse), com cache por
-/// arquivo (mtime/size), entao chamadas repetidas sao baratas.
-#[tauri::command]
-pub async fn get_stats() -> Value {
-    collect_stats()
 }
 
 #[cfg(test)]
@@ -450,7 +500,7 @@ mod tests {
 
     #[test]
     fn collect_stats_aggregates_models() {
-        let stats = collect_stats();
+        let stats = collect_stats(None);
         let days = stats["days"].as_array().expect("days deve ser array");
 
         let mut by_model: HashMap<String, (u64, u64)> = HashMap::new();

@@ -5,7 +5,7 @@
 //
 // Os tokens sao gravados em arquivos PROPRIOS do app, no MESMO formato do
 // `~/.codex/auth.json` — assim os leitores que ja existem (coleta de uso em
-// `lib.rs` e dashboard em `codex_dashboard.rs`) funcionam sem alteracao, bastando
+// `lib.rs`) funcionam sem alteracao, bastando
 // apontar para o arquivo. Cada conta tem o seu: a principal em `codex-auth.json` no
 // `config_dir`, as extras em `contas/codex/` (ver `contas.rs`); por isso as funcoes
 // recebem o caminho do arquivo da conta. NAO tocamos no `~/.codex/auth.json` do

@@ -1,11 +1,14 @@
-// Dashboard local de uso (Claude Code e Gemini CLI), renderizado na webview
-// nativa a partir de transcripts locais via IPC (`get_stats` / `get_gemini_stats`).
+// Dashboards locais de uso (Claude Code, Codex CLI e Gemini CLI), renderizados a
+// partir dos transcripts locais via IPC (`get_stats` / `get_codex_local_stats` /
+// `get_gemini_stats`). Todos têm as mesmas abas (Visão Geral, Modelos,
+// Ferramentas, Projetos) e, com 2 ou mais contas no provedor, o seletor de conta.
 // A fábrica `createLocalDashboard` concentra toda a lógica de cards, heatmap,
 // gráfico empilhado de modelos, rankings e range personalizado; cada provedor só
 // instancia com seu prefixo de IDs, comando IPC e formatador de nomes de modelo.
 import { animaTrocaDeAba } from "./anima";
 import { invoke } from "./ipc";
 import { escapeHtml } from "./usage-format";
+import { criaSeletorConta, TODAS, type ContaOpcao, type SeletorConta } from "./conta-select";
 import { CUSTOM_LABEL, dkey, dayLabel, fmtShort, normalizeRange, placeFixed, setOn } from "./chart-utils";
 
 interface ModelTotals {
@@ -39,6 +42,10 @@ interface Stats {
   days: DayStats[];
   sessions: SessionEntry[];
   error?: string;
+  /// Contas do seletor e a chave da que foi usada (`null` = todas). Só nos
+  /// provedores com várias contas (Claude e Codex).
+  contas?: ContaOpcao[];
+  conta?: string | null;
 }
 interface ModelTotal {
   model: string;
@@ -59,8 +66,8 @@ export interface LocalDashboardOptions {
   viewId: string;
   /** Comando IPC que devolve o payload `Stats`. */
   cmd: string;
-  /** Se inclui a aba Projetos (true para Claude, false para Gemini). */
-  hasProjects: boolean;
+  /** Se mostra o seletor de conta (IDs `<prefix>dash-conta*`); o comando recebe `conta`. */
+  contas: boolean;
   /** Mensagem exibida quando não há dados nas abas de ranking. */
   emptyNote: string;
   /** Formatador amigável do identificador do modelo. */
@@ -139,6 +146,11 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   let tab = "geral";
   let CHART_SERIES: ChartSeries[] = [];
   let initialized = false;
+  /// Conta mostrada (`TODAS` = todas). Começa em todas.
+  let conta = TODAS;
+  let seletor: SeletorConta | null = null;
+  /// A resposta só vale se ainda for a do pedido mais recente (ver Dashboard Codex).
+  let loadSeq = 0;
 
   const byId = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
   const el = (id: string): HTMLElement => byId(p + id);
@@ -358,7 +370,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     el("view-geral").classList.toggle("hide", tab !== "geral");
     el("view-modelos").classList.toggle("hide", tab !== "modelos");
     el("view-ferramentas").classList.toggle("hide", tab !== "ferramentas");
-    if (opts.hasProjects) el("view-projetos").classList.toggle("hide", tab !== "projetos");
+    el("view-projetos").classList.toggle("hide", tab !== "projetos");
     // Nas abas de lista (Ferramentas/Projetos), limita o dashboard à altura visível
     // e deixa só a própria lista rolar (ver .dash-scroll no CSS) — evita rolagem
     // dupla (lista + janela). Nas abas Visão Geral/Modelos a tela rola normalmente.
@@ -366,16 +378,26 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     if (tab === "geral") { renderCards(f.days, f.sessions); renderHeat(f.days); }
     else if (tab === "modelos") renderChart(f.days);
     else if (tab === "ferramentas") renderTools(f.days);
-    else if (tab === "projetos" && opts.hasProjects) renderProjects(f.days);
+    else if (tab === "projetos") renderProjects(f.days);
     el("foot").textContent = "Atualizado " + new Date(DATA.generatedAt).toLocaleTimeString("pt-BR");
   }
 
   async function load(): Promise<void> {
+    const seq = ++loadSeq;
+    let dados: Stats;
     try {
-      DATA = await invoke<Stats>(opts.cmd);
+      dados = await invoke<Stats>(opts.cmd, opts.contas ? { conta } : undefined);
     } catch (e) {
+      if (seq !== loadSeq) return;
       el("foot").textContent = "Falha ao carregar dados: " + (e instanceof Error ? e.message : String(e));
       return;
+    }
+    if (seq !== loadSeq) return;
+    DATA = dados;
+    if (seletor && DATA.contas) {
+      // A conta pedida pode ter sido removida: vale a que o backend usou.
+      conta = DATA.conta ?? TODAS;
+      seletor.render(DATA.contas, DATA.conta ?? null);
     }
     if (DATA.error) {
       el("foot").textContent = "Erro: " + DATA.error;
@@ -423,7 +445,13 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     el("tab-geral").onclick = (e) => trocaAba("geral", e.target);
     el("tab-modelos").onclick = (e) => trocaAba("modelos", e.target);
     el("tab-ferramentas").onclick = (e) => trocaAba("ferramentas", e.target);
-    if (opts.hasProjects) el("tab-projetos").onclick = (e) => trocaAba("projetos", e.target);
+    el("tab-projetos").onclick = (e) => trocaAba("projetos", e.target);
+    if (opts.contas) {
+      seletor = criaSeletorConta(p + "dash-", (chave) => {
+        conta = chave;
+        void load();
+      });
+    }
 
     const rangesBar = document.querySelector("#" + opts.viewId + " .ranges") as HTMLElement;
     const customBtn = rangesBar.querySelector('button[data-r="custom"]') as HTMLButtonElement;
@@ -515,7 +543,7 @@ const claudeDashboard = createLocalDashboard({
   prefix: "",
   viewId: "view-dashboard",
   cmd: "get_stats",
-  hasProjects: true,
+  contas: true,
   emptyNote: "Sem dados no período (esta visão usa só os transcripts dos últimos ~30 dias).",
   friendlyModel: friendlyClaude,
 });

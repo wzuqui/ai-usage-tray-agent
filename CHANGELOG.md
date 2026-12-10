@@ -30,6 +30,17 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Dashboards: Claude, Codex e Gemini agora têm as mesmas abas (Visão Geral, Modelos, Ferramentas e Projetos); o Gemini ganhou a aba Projetos.
+- Dashboards: seletor de conta no cabeçalho do Claude e do Codex (com 2 ou mais contas), com a opção "Todas as contas", no app e na versão web.
+- Dashboard Claude: inclui também os perfis do Claude Code em pastas `~/.claude-*`.
+
+### Alterado
+- Dashboard Codex: passa a mostrar o uso do Codex CLI nesta máquina em tokens, lido dos arquivos locais como o Claude e o Gemini (sai a visão em % da cota diária, Origens e Modelos da API do ChatGPT).
+- Dashboards: o projeto de uma sessão passa a ser a pasta onde ela começou (entrar numa subpasta no meio da sessão não cria outro projeto).
+
+## [0.2.82] - 2026-12-10
+
+### Adicionado
 - Envio: nova opção "Enviar tokens por projeto" (Configurações → Envio) que envia ao Loki quantos tokens cada conta gastou em cada pasta, no Claude Code, Codex e Gemini.
 - Envio: interruptor geral "Enviar ao Loki" na aba Envio das Configurações, para ver e tirar a pausa do envio sem sair da tela.
 

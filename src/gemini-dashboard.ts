@@ -16,7 +16,7 @@ const geminiDashboard = createLocalDashboard({
   prefix: "gemini-",
   viewId: "view-gemini-dashboard",
   cmd: "get_gemini_stats",
-  hasProjects: false,
+  contas: false,
   emptyNote: "Sem dados no período (esta visão usa os transcripts locais do agy).",
   friendlyModel: friendlyGemini,
 });

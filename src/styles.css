@@ -210,13 +210,6 @@ svg text { fill: #9a968d; font-size: 11px; }
 .lrow .dot { width: 11px; height: 11px; border-radius: 3px; }
 .lrow .io { color: #9a968d; }
 .lrow .pct { text-align: right; font-weight: 600; }
-/* Barras do gráfico do Codex. Trocar de aba NÃO recria o <svg> (ver
-   codex-dashboard.ts): as barras que já estão em cena são levadas até os
-   valores novos, e é esta transição que faz o movimento da troca. `x`, `y`,
-   `width` e `height` são propriedades de geometria do SVG2 — animáveis por
-   CSS mesmo escritas como atributo de apresentação, que é como o render as
-   escreve. */
-#codex-barras rect { transition: x .3s ease, y .3s ease, width .3s ease, height .3s ease, fill .3s ease; }
 /* Uma única grade para a lista toda. Com display:contents nas linhas, os 3
    filhos de cada linha (label · barra · valor) entram direto nesta grade, então
    as colunas se alinham entre TODAS as linhas: as barras ficam com exatamente o
@@ -240,9 +233,8 @@ svg text { fill: #9a968d; font-size: 11px; }
    janela baixa, a lista encolhe e rola por dentro. */
 .view.dash-scroll.on { display: flex; flex-direction: column; height: 100%; }
 .view.dash-scroll > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.view.dash-scroll #view-ferramentas:not(.hide),
-.view.dash-scroll #view-projetos:not(.hide),
-.view.dash-scroll #gemini-view-ferramentas:not(.hide) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.view.dash-scroll [id$="view-ferramentas"]:not(.hide),
+.view.dash-scroll [id$="view-projetos"]:not(.hide) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .view.dash-scroll .ranklist { flex: 0 1 auto; min-height: 0; max-height: none; }
 .rrow { display: contents; }
 /* Rótulo em UMA linha, cortado no MEIO como no Finder do macOS: as duas metades
@@ -264,13 +256,6 @@ svg text { fill: #9a968d; font-size: 11px; }
 .rrow .rbar > span { display: block; height: 100%; border-radius: 6px; min-width: 2px; }
 .rrow .rval { color: #9a968d; text-align: right; white-space: nowrap; }
 .rank-empty { grid-column: 1 / -1; color: #807c74; font-size: 14px; margin-top: 16px; }
-.codex-empty { color: #807c74; font-size: 14px; text-align: center; padding: 48px 12px; }
-.codex-empty.err { color: #e0816f; }
-@keyframes skel-pulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
-.skel-line { background: #34322d; border-radius: 6px; animation: skel-pulse 1.2s ease-in-out infinite; }
-.skel-line.lbl { height: 12px; width: 55%; margin-bottom: 10px; }
-.skel-line.val { height: 22px; width: 40%; }
-.codex-skel-chart { height: 260px; margin-top: 14px; border-radius: 10px; background: #34322d; animation: skel-pulse 1.2s ease-in-out infinite; }
 .hide { display: none; }
 
 /* ===== Contêineres que crescem/encolhem =====
@@ -793,7 +778,7 @@ svg.pv-ico { display: block; }
 
 /* Windows com "Efeitos de animação" desligado (prefers-reduced-motion): a
    interface funciona igual, só sem movimento — vale para as animações antigas
-   (pulse do skeleton, flash do log) e para as novas. */
+   (flash do log) e para as novas. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;

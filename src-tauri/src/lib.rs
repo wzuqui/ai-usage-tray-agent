@@ -15,7 +15,7 @@ use std::{
 
 mod claude_auth;
 mod codex_auth;
-mod codex_dashboard;
+mod codex_local_dashboard;
 mod contas;
 mod gemini_dashboard;
 mod gemini_usage;
@@ -796,9 +796,9 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            usage_dashboard::get_stats,
+            get_stats,
+            get_codex_local_stats,
             gemini_dashboard::get_gemini_stats,
-            get_codex_stats,
             get_settings,
             save_settings,
             get_usage,
@@ -1366,72 +1366,65 @@ async fn force_collect(app: AppHandle) -> Value {
     .unwrap_or_else(|error| json!({ "error": error.to_string() }))
 }
 
-/// Historico diario de uso do Codex para a tela "Dashboard Codex". Faz uma
-/// chamada de rede (analytics do backend do ChatGPT) usando o mesmo token do
-/// `auth.json` da coleta; por isso roda em `spawn_blocking` (reqwest sincrono).
-/// `conta` e' a chave da conta mostrada (ausente: a principal); `days` e' o
-/// tamanho da janela (ex.: 7 ou 30) terminando hoje; `start`/`end` (opcionais)
-/// definem um range personalizado. Em falha, devolve `{ "error": "..." }` para a
-/// tela exibir a mensagem.
+/// Dashboard Claude (transcripts locais). `conta` e' a chave da conta mostrada;
+/// ausente ou vazia, todas as contas. Ver `collect_local_dashboard`.
 #[tauri::command]
-async fn get_codex_stats(
-    app: AppHandle,
-    conta: Option<String>,
-    days: u32,
-    start: Option<String>,
-    end: Option<String>,
-) -> Value {
+async fn get_stats(app: AppHandle, conta: Option<String>) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = app.state::<RuntimePaths>().inner().clone();
-        collect_codex_stats(&paths, conta.as_deref(), days, start, end)
+        collect_local_dashboard(&paths, Provedor::Claude, conta.as_deref())
     })
     .await
     .unwrap_or_else(|error| json!({ "error": error.to_string() }))
 }
 
-/// Conta cujo historico o Dashboard Codex mostra: a pedida, senao a principal. A
-/// pedida pode ter sido removida desde que a tela montou o seletor.
-fn conta_do_dashboard<'a>(
-    contas: &'a [contas::Conta],
-    pedida: Option<&str>,
-) -> Option<&'a contas::Conta> {
-    pedida
-        .and_then(|chave| contas.iter().find(|conta| conta.chave == chave))
-        .or_else(|| contas.iter().find(|conta| conta.principal))
+/// Dashboard Codex, abas locais (rollouts do Codex CLI). `conta` como em `get_stats`.
+#[tauri::command]
+async fn get_codex_local_stats(app: AppHandle, conta: Option<String>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = app.state::<RuntimePaths>().inner().clone();
+        collect_local_dashboard(&paths, Provedor::Codex, conta.as_deref())
+    })
+    .await
+    .unwrap_or_else(|error| json!({ "error": error.to_string() }))
 }
 
-/// Coleta o historico de uso do Codex (rede): resolve o `auth.json` da conta
-/// escolhida e delega para `codex_dashboard::collect` com o cliente HTTP
-/// compartilhado. Compartilhado pelo comando nativo `get_codex_stats` e pelo
-/// handler HTTP, que antes duplicavam esta logica.
+/// Coleta um dashboard local (Claude ou Codex) filtrado pela conta pedida, e anexa
+/// as contas do seletor (na ordem dos cards do "Uso atual") e a chave da conta
+/// usada (`null` = todas). Compartilhado pelos comandos nativos e pelo servidor
+/// HTTP, onde os comandos de conta nao estao liberados.
 ///
-/// A resposta leva tambem as contas do seletor (na ordem dos cards do "Uso
-/// atual") e a chave da conta usada, inclusive em erro: e' por ela que a tela
-/// monta o seletor, no app e no navegador, onde os comandos de conta nao estao
-/// liberados.
-pub(crate) fn collect_codex_stats(
+/// Os transcripts dizem a conta pela org (Claude) ou pelo `account_id` (Codex); a
+/// conta escolhida e' traduzida para esse identificador. Uma conta que sumiu desde
+/// que a tela montou o seletor volta para "todas".
+pub(crate) fn collect_local_dashboard(
     paths: &RuntimePaths,
+    provedor: Provedor,
     conta: Option<&str>,
-    days: u32,
-    start: Option<String>,
-    end: Option<String>,
 ) -> Value {
-    let client = http_client();
     let prefs = contas::ler_prefs(&paths.config_dir);
-    let mut lista = contas::listar(&paths.config_dir, Provedor::Codex);
+    let mut lista = contas::listar(&paths.config_dir, provedor);
     let chaves: Vec<String> = lista.iter().map(|c| c.chave.clone()).collect();
     let ordem = contas::ordenar(&chaves, &prefs.ordem);
     lista.sort_by_key(|c| ordem.iter().position(|chave| *chave == c.chave));
 
-    let escolhida = conta_do_dashboard(&lista, conta);
-    let arquivo = escolhida
-        .map(|c| c.arquivo.clone())
-        .unwrap_or_else(|| codex_auth::auth_file(&paths.config_dir));
-    let mut resultado = match resolve_codex_auth_file(&client, &arquivo) {
-        Ok(auth_path) => {
-            codex_dashboard::collect(&client, &auth_path.to_string_lossy(), days, start, end)
+    let escolhida = conta
+        .filter(|chave| !chave.is_empty())
+        .and_then(|chave| lista.iter().find(|c| c.chave == chave));
+    // Conta escolhida sem identificador legivel: nenhum transcript bate com ela,
+    // entao a tela fica vazia em vez de mostrar tudo como se fosse dela.
+    let filtro: Option<String> = escolhida.map(|c| {
+        match provedor {
+            Provedor::Claude => claude_auth::organization_id(&c.arquivo),
+            Provedor::Codex => codex_auth::account_id(&c.arquivo),
+            Provedor::Gemini => None,
         }
-        Err(error) => json!({ "error": error }),
+        .unwrap_or_default()
+    });
+    let mut resultado = match provedor {
+        Provedor::Claude => usage_dashboard::collect_stats(filtro.as_deref()),
+        Provedor::Codex => codex_local_dashboard::collect_stats(filtro.as_deref()),
+        Provedor::Gemini => gemini_dashboard::collect_stats(),
     };
     if let Some(objeto) = resultado.as_object_mut() {
         objeto.insert("conta".into(), json!(escolhida.map(|c| &c.chave)));
@@ -5936,23 +5929,6 @@ mod tests {
         prefs_gemini.gemini = Some(g);
         assert!(envia_ao_loki(&config, &prefs_gemini, &gemini, false, None));
         assert!(!envia_ao_loki(&config, &prefs_gemini, &gemini, true, None));
-    }
-
-    #[test]
-    fn dashboard_codex_usa_a_conta_pedida_senao_a_principal() {
-        let conta = |chave: &str, principal: bool| contas::Conta {
-            chave: chave.to_string(),
-            arquivo: PathBuf::new(),
-            principal,
-            email: None,
-        };
-        let lista = [conta("codex:a", true), conta("codex:b", false)];
-        let chave = |pedida| conta_do_dashboard(&lista, pedida).map(|c| c.chave.as_str());
-        assert_eq!(chave(Some("codex:b")), Some("codex:b"));
-        assert_eq!(chave(None), Some("codex:a"));
-        // Removida desde que a tela montou o seletor: volta para a principal.
-        assert_eq!(chave(Some("codex:x")), Some("codex:a"));
-        assert_eq!(conta_do_dashboard(&[], None).map(|c| &c.chave), None);
     }
 
     #[test]
