@@ -546,9 +546,11 @@ function setSaved(): void {
 // (o backend o preserva relendo do disco). Os toggles nas abas Codex/Claude leem
 // de `get_envio_state` e gravam via `set_envio_provider`, à parte do auto-save.
 interface EnvioToggles {
+  paused?: boolean;
   claude: { enviar: boolean };
   codex: { enviar: boolean };
   gemini?: { enviar: boolean };
+  tokensProjeto?: boolean;
 }
 
 /// Reflete nos checkboxes "Enviar ao Loki" o estado atual de envio por provedor.
@@ -558,6 +560,8 @@ async function loadEnvioToggles(): Promise<void> {
     $<HTMLInputElement>("set-codexEnviar").checked = !!st.codex?.enviar;
     $<HTMLInputElement>("set-claudeEnviar").checked = !!st.claude?.enviar;
     $<HTMLInputElement>("set-geminiEnviar").checked = !!st.gemini?.enviar;
+    $<HTMLInputElement>("set-tokensProjeto").checked = !!st.tokensProjeto;
+    $<HTMLInputElement>("set-envioAtivo").checked = !st.paused;
     syncCartoes();
   } catch {
     // transitório; mantém o estado atual dos checkboxes
@@ -571,6 +575,26 @@ async function setEnvioProvider(ferramenta: "codex" | "claude" | "gemini", envia
     setSaved();
   } catch (e) {
     setMsg("Falha ao salvar o envio do provedor: " + (e instanceof Error ? e.message : String(e)), "err");
+  }
+}
+
+/// Pausa/retoma o envio geral (mesma pausa da tela Envio de dados e do tray).
+async function setEnvioAtivo(ativo: boolean): Promise<void> {
+  try {
+    await invoke("set_envio_paused", { paused: !ativo });
+    setSaved();
+  } catch (e) {
+    setMsg("Falha ao alterar a pausa do envio: " + (e instanceof Error ? e.message : String(e)), "err");
+  }
+}
+
+/// Liga/desliga o envio de tokens por projeto (conta + pasta) via set_envio_tokens_projeto.
+async function setEnvioTokensProjeto(enviar: boolean): Promise<void> {
+  try {
+    await invoke("set_envio_tokens_projeto", { enviar });
+    setSaved();
+  } catch (e) {
+    setMsg("Falha ao salvar o envio de tokens por projeto: " + (e instanceof Error ? e.message : String(e)), "err");
   }
 }
 
@@ -1586,6 +1610,14 @@ export function initSettings(): void {
   wireEnvio("set-codexEnviar", "codex");
   wireEnvio("set-claudeEnviar", "claude");
   wireEnvio("set-geminiEnviar", "gemini");
+  $("set-envioAtivo").addEventListener("change", (e) => {
+    e.stopPropagation();
+    void setEnvioAtivo($<HTMLInputElement>("set-envioAtivo").checked);
+  });
+  $("set-tokensProjeto").addEventListener("change", (e) => {
+    e.stopPropagation();
+    void setEnvioTokensProjeto($<HTMLInputElement>("set-tokensProjeto").checked);
+  });
 
   // Auto-save: qualquer alteração nos controles (toggle, select, slider, ou ao
   // sair de um campo de texto) persiste sozinha. O evento "change" borbulha, então
@@ -1604,6 +1636,12 @@ export function initSettings(): void {
     for (const p of ["codex", "claude"] as const) {
       if (!PROVEDORES[p].loginEmAndamento) void loadContas(p);
     }
+    // A pausa também muda pelo tray e pela tela Envio de dados.
+    void invoke<EnvioToggles>("get_envio_state")
+      .then((st) => {
+        $<HTMLInputElement>("set-envioAtivo").checked = !st.paused;
+      })
+      .catch(() => undefined);
     // A conta do CLI muda por fora (`claude /login`): relê a conta vigiada.
     // Também acompanha testes manuais mesmo quando o switch automático está desligado.
     if ($<HTMLInputElement>("set-claudeSessaoAuto").checked || lastSessaoAutoStatus?.emExecucao) {

@@ -266,6 +266,11 @@
 
               <!-- Envio -->
               <div class="stab" data-spanel="envio">
+                <div class="field">
+                  <label class="check"><input type="checkbox" id="set-envioAtivo"><span>Enviar ao Loki</span></label>
+                  <div class="desc" id="set-envioAtivoDesc">Desligado, o envio fica pausado (a coleta continua). É a mesma pausa da tela Envio de dados e do menu do tray.</div>
+                </div>
+
                 <div class="row prov-toggles-row">
                   <div class="prov-card" id="set-envioClaudeCard">
                     <label class="prov-toggle">
@@ -306,6 +311,11 @@
                 </div>
 
                 <hr class="divider">
+
+                <div class="field">
+                  <label class="check"><input type="checkbox" id="set-tokensProjeto"><span>Enviar tokens por projeto</span></label>
+                  <div class="desc">Envia também quantos tokens cada conta gastou em cada pasta, lidos dos arquivos locais do Claude Code, Codex e Gemini. Só o consumo a partir de quando for ligado, dos provedores com envio ligado acima.</div>
+                </div>
 
                 <div class="field">
                   <label for="set-usuario">Nome de exibição</label>
