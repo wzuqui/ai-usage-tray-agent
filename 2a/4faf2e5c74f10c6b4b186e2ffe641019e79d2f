@@ -1,0 +1,47 @@
+CHANGELOG.md
+  s_b2ef34aa92e344::t_bf3dfb1bccdb49 32-46
+README.md
+  s_b2ef34aa92e344::t_c5ef31084ab7e3 300-318,323-345,408-410,932,956,972-973,991
+index.html
+  s_b2ef34aa92e344::t_331690b3c5b7c4 57-74,76,79,309,346-373,1121,1124-1125,1128
+src-tauri/Cargo.lock
+  s_b2ef34aa92e344::t_50f748a439e0b8 43,287-295,395,397,488-489,658-676,907,1022-1027,1793,2125-2134,2308-2316,2439-2448,3147-3166,3364-3373,4873-4899,6073-6078,6270-6297
+src-tauri/Cargo.toml
+  s_b2ef34aa92e344::t_ef7be179cebfb4 35
+src-tauri/src/contas.rs
+  s_b2ef34aa92e344::t_a38abd83b52498 363-367,422-453,638-644,796-805
+src-tauri/src/historico.rs
+  s_b2ef34aa92e344::t_599a93dc390210 1-543
+src-tauri/src/http_server.rs
+  s_b2ef34aa92e344::t_fc06be17d6f540 37,236
+src-tauri/src/lib.rs
+  s_b2ef34aa92e344::t_392bbe4480bf62 22,130-132,136,138-141,545-546,577-578,801-804,867,869-871,945-946,948,1094,1096-1097,1222,1258,1560-1562,1576-1678,2531-2533,4329-4349,6405
+src/confirmar.ts
+  s_b2ef34aa92e344::t_8a7db671e029c7 1-39
+src/historico-config.ts
+  s_b2ef34aa92e344::t_937f716d2a8635 1-108
+src/settings.ts
+  s_b2ef34aa92e344::t_5a22d9ad91a123 6,1087,1500
+src/styles.css
+  s_b2ef34aa92e344::t_de200681933a23 494-506
+src/usage-format.ts
+  s_b2ef34aa92e344::t_f5c5fcd51e255f 135-141
+src/usage.ts
+  s_b2ef34aa92e344::t_11ff71c2d60755 14,25-26,29,31-33,39-51,63-64,74-75,86,93-117,145,172,186-191,198-222,228-231,235-236,238-249,251-259,270-271,275,279,355-356,665,700-701,703-704,720-747,756-757,791-792,801-811,814-837,840,842,844-845,847,850-851,853-854,856,863-926,928-929,936,1015
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2a4faf2e5c74f10c6b4b186e2ffe641019e79d2f",
+  "prompts": {},
+  "sessions": {
+    "s_b2ef34aa92e344": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fb134851-fc6a-4230-9ca7-ddd5daf07913",
+        "model": "unknown"
+      },
+      "human_author": "Willian Luis Zuqui <willianluiszuqui@gmail.com>"
+    }
+  }
+}
