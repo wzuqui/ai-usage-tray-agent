@@ -37,7 +37,7 @@ const COMANDOS_PERMITIDOS: &[&str] = &[
     "get_resets",
     "force_collect",
     "get_stats",
-    "get_codex_stats",
+    "get_codex_local_stats",
     "get_gemini_stats",
 ];
 
@@ -239,18 +239,17 @@ fn handle_invoke(app: &AppHandle, paths: &RuntimePaths, mut request: Request, cm
             let _ = crate::run_collection_cycle(app, paths, &shared);
             usage_value(paths, &shared)
         }
-        "get_stats" => crate::usage_dashboard::collect_stats(),
+        "get_stats" => crate::collect_local_dashboard(
+            paths,
+            crate::contas::Provedor::Claude,
+            args.get("conta").and_then(Value::as_str),
+        ),
+        "get_codex_local_stats" => crate::collect_local_dashboard(
+            paths,
+            crate::contas::Provedor::Codex,
+            args.get("conta").and_then(Value::as_str),
+        ),
         "get_gemini_stats" => crate::gemini_dashboard::collect_stats(),
-        "get_codex_stats" => {
-            let conta = args.get("conta").and_then(Value::as_str);
-            let days = args.get("days").and_then(Value::as_u64).unwrap_or(30) as u32;
-            let start = args
-                .get("start")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let end = args.get("end").and_then(Value::as_str).map(str::to_string);
-            crate::collect_codex_stats(paths, conta, days, start, end)
-        }
         _ => json!({ "error": "comando nao permitido" }),
     };
 

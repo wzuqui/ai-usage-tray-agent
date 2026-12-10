@@ -163,7 +163,7 @@ impl Fontes {
 /// `CLAUDE_CONFIG_DIR`) e a do `CLAUDE_CONFIG_DIR` do proprio app, se houver. O
 /// app roda pelo tray, entao nao herda o `CLAUDE_CONFIG_DIR` de um terminal: por
 /// isso os perfis sao procurados pelo nome.
-fn pastas_claude(home: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn pastas_claude(home: Option<&Path>) -> Vec<PathBuf> {
     let mut pastas: Vec<PathBuf> = Vec::new();
     if let Some(home) = home {
         if let Ok(entradas) = fs::read_dir(home) {
@@ -275,7 +275,7 @@ fn num(o: &Value, campo: &str) -> u64 {
 }
 
 /// Nome da pasta (ultimo componente do caminho), igual a' Dashboard Claude.
-fn nome_da_pasta(cwd: &str) -> Option<String> {
+pub(crate) fn nome_da_pasta(cwd: &str) -> Option<String> {
     cwd.rsplit(['\\', '/'])
         .find(|parte| !parte.is_empty())
         .map(str::to_string)
@@ -536,7 +536,7 @@ fn pastas_gemini(raiz: &Path) -> HashMap<String, String> {
 
 /// Transcript da sessao de um subagente do Claude:
 /// `<projeto>/<sessao>/subagents/agent-x.jsonl` -> `<projeto>/<sessao>.jsonl`.
-fn transcript_da_sessao(caminho: &Path) -> Option<PathBuf> {
+pub(crate) fn transcript_da_sessao(caminho: &Path) -> Option<PathBuf> {
     let pasta = caminho.parent()?;
     if pasta.file_name()? != "subagents" {
         return None;

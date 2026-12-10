@@ -323,60 +323,42 @@ Os dados vêm do comando `get_usage` (lê o mesmo snapshot do tray/barra, sem re
 
 Visão **somente leitura** dos resets bônus (*banked / promocionais*) disponíveis nas contas conectadas (hoje coletados do Codex em `chatgpt.com/backend-api/wham/rate-limit-reset-credits`, com estrutura pronta para novos provedores). Exibe apenas provedores e contas que possuem resets ativos, ordenados pelo vencimento mais próximo, com contagem regressiva ao vivo e destaque visual quando próximo de expirar; o item **Resets** na barra lateral mostra um badge numérico enquanto houver resets disponíveis. Os dados vêm do comando `get_resets` (cache em memória, sem rede).
 
-### Dashboard Claude
+### Dashboards (Claude, Codex e Gemini)
 
-Replica o painel de uso do Claude Code lendo as mesmas fontes locais
-(`~/.claude/projects/**/*.jsonl` e `~/.claude/stats-cache.json`). Tem abas:
-**Visão Geral** (cards de resumo + heatmap de atividade), **Modelos** (gráfico de
-tokens por modelo), **Ferramentas** (ranking das ferramentas mais usadas) e
-**Projetos** (uso por projeto). Nos rankings o rótulo ocupa **uma linha**, cortada
-no meio quando não cabe (começo + fim à mostra, como no Finder do macOS): o corte
-é feito pelo CSS a partir da largura disponível, então alargar a janela revela
-mais caracteres, e o nome completo fica no tooltip. Há um seletor de período **30d/7d** ou
-**personalizado** (intervalo de datas, limitado ao período com dados); o padrão é
-**30d**. As abas Ferramentas e Projetos dependem dos transcripts vivos (~30 dias),
-então só enxergam esse período. Os dados vêm do comando `get_stats` e são
-recarregados ao reabrir a janela. São os dados do Claude Code **nesta máquina, de todas
-as contas** (o subtítulo da tela diz isso): os arquivos locais não registram de qual
-conta veio cada mensagem.
+Os três dashboards têm a **mesma estrutura** e leem os arquivos locais dos CLIs, ou
+seja, mostram o uso **desta máquina**, em tokens:
 
-### Dashboard Codex
-
-Mostra o **histórico diário de uso do Codex** (em % da cota), no mesmo estilo da
-Dashboard Claude. Os dados vêm de uma chamada à API de analytics do backend do
-ChatGPT (`/backend-api/wham/usage/daily-token-usage-breakdown`) usando o mesmo
-`access_token` da coleta, da conta escolhida — por isso a tela tem latência de rede e
-carrega ao abrir (e ao trocar o período ou a conta). Traz:
-
-- **Seletor de conta** no cabeçalho, com duas contas do Codex: mostra o apelido e, no
-  menu, cada conta com o e-mail embaixo. Por padrão, a principal.
-
-- **Cards de resumo**: dias ativos, uso médio/dia, dia de pico, maior uso, origem
-  e modelo predominantes.
-- **Visão Geral**: gráfico de barras do uso total por dia.
-- **Origens**: barras empilhadas por *product surface* (CLI, VS Code, Web,
-  JetBrains, SDK, GitHub…), com legenda.
-- **Modelos**: barras empilhadas por modelo (ex.: GPT-5.5), com legenda.
-- Seletor de período **30d/7d** ou **personalizado** (intervalo de datas até os
-  últimos 90 dias, limite da API); cada troca refaz a chamada.
-- Indicador de carregamento (a tela depende de rede) e mensagem quando não há uso
-  no período.
-
-Os dados vêm do comando `get_codex_stats` (que faz a chamada de rede no backend
-Rust e devolve também as contas do seletor). A unidade é percentual de uso diário (não
-tokens absolutos).
-
-### Dashboard Gemini
-
-Mostra o **histórico local de uso do Gemini (Antigravity CLI / `agy`)**, no mesmo estilo da
-Dashboard Claude. Os dados vêm dos transcripts gravados localmente em
-`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` pelo comando
-`get_gemini_stats` (com cache por arquivo no backend Rust, também disponível no servidor HTTP). Traz:
-
-- **Visão Geral**: cards de resumo (sessões, mensagens, tokens, dias ativos, sequência atual, maior sequência, horário de pico e modelo favorito) e heatmap diário.
-- **Modelos**: gráfico empilhado de tokens por dia e por modelo, com legenda (`in · out` e %).
+- **Visão Geral**: cards de resumo (sessões, mensagens, tokens, dias ativos,
+  sequência atual, maior sequência, horário de pico e modelo favorito) e heatmap.
+- **Modelos**: gráfico empilhado de tokens por dia e por modelo, com legenda
+  (`in · out` e %).
 - **Ferramentas**: ranking das ferramentas mais usadas no período.
-- Seletor de período **30d/7d** ou **personalizado**.
+- **Projetos**: tokens e mensagens por projeto. O projeto é o nome da pasta onde a
+  sessão **começou** (entrar numa subpasta no meio dela não cria outro projeto).
+- Seletor de período **30d/7d** ou **personalizado** (padrão **30d**).
+- **Seletor de conta** no cabeçalho, com 2 ou mais contas do provedor: **Todas as
+  contas** (padrão) ou uma conta (apelido, e o e-mail no menu). Vale também no
+  navegador: as contas vêm na própria resposta do dashboard.
+
+Nos rankings o rótulo ocupa **uma linha**, cortada no meio quando não cabe (começo
++ fim à mostra, como no Finder do macOS), e o nome completo fica no tooltip. Os
+dados são recarregados ao reabrir a janela, com cache por arquivo no backend Rust.
+
+| Dashboard | Arquivos | Conta da sessão | Comando |
+|---|---|---|---|
+| Claude | `projects/**/*.jsonl` e `stats-cache.json` de `~/.claude` e de cada perfil `~/.claude-*` | `organizationUuid` das linhas `session-owner` (subagentes herdam da sessão) | `get_stats` |
+| Codex | `~/.codex/sessions/**/rollout-*.jsonl` | `creator_account_id` do `session_meta` | `get_codex_local_stats` |
+| Gemini | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (projeto pelo `history.jsonl`) | a única conta Gemini (sem seletor) | `get_gemini_stats` |
+
+Observações:
+
+- **Claude**: o `stats-cache.json` (histórico consolidado antes do cleanup, que
+  apaga transcripts com mais de ~30 dias) não diz a conta, então só entra em
+  **Todas as contas**; filtrando uma conta, e nas abas Ferramentas e Projetos, vale
+  o período dos transcripts vivos (~30 dias).
+- **Codex**: tokens pela diferença do total acumulado dos eventos `token_count`, no
+  modelo do `turn_context`; a entrada não inclui o cache (descontado do
+  `input_tokens`). Ferramentas pelos `function_call`/`custom_tool_call`.
 
 ### Configurações
 
@@ -934,7 +916,8 @@ src/
   usage-sim.ts        # so' no `tauri dev`: cenarios simulados de contas para avaliar o layout do "Uso atual"
   usage-format.ts     # helpers de formatacao/icones compartilhados (uso, reset, cores)
   dashboard.ts        # dashboard de uso do Claude Code e fabrica compartilhada dos dashboards locais (get_stats)
-  codex-dashboard.ts  # dashboard de uso do Codex (consome get_codex_stats)
+  codex-dashboard.ts  # dashboard de uso local do Codex CLI (consome get_codex_local_stats)
+  conta-select.ts     # seletor de conta dos dashboards ("Todas as contas" + cada conta)
   gemini-dashboard.ts # dashboard de uso local do Gemini / Antigravity CLI (consome get_gemini_stats)
   chart-utils.ts      # helpers compartilhados pelos dashboards (rotulos de data, tooltip, periodo)
   sobre.ts            # tela "Sobre" (versao, status de atualizacao via update-status, novidades)
@@ -959,7 +942,7 @@ src-tauri/
                        #  open_update_window/get_changelog/open_external/show_app_menu)
     main.rs
     usage_dashboard.rs # coleta as estatisticas do dashboard (Claude, arquivos locais)
-    codex_dashboard.rs # historico diario de uso do Codex (API wham, get_codex_stats)
+    codex_local_dashboard.rs # coleta as estatisticas do dashboard (Codex CLI, rollouts locais)
     gemini_dashboard.rs # coleta as estatisticas do dashboard (Gemini / agy, transcripts locais)
     tokens_projeto.rs  # tokens por provedor + conta + pasta, lidos dos transcripts locais (envio ao Loki)
     contas.rs          # varias contas por provedor: arquivos (principal no legado, extras em contas/),

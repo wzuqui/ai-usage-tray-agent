@@ -2,6 +2,8 @@
 // Segue o mesmo contrato JSON de `usage_dashboard.rs` (Dashboard Claude), lendo
 // os transcripts locais gravados pelo `agy` em:
 //   ~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
+// O projeto de cada conversa (nome da pasta) vem do `history.jsonl` do agy, que
+// grava o `workspace` por `conversationId` (o `<id>` acima).
 // Exposto ao frontend pelo comando Tauri `get_gemini_stats` (e pelo servidor HTTP
 // somente leitura em `http_server.rs`).
 
@@ -38,7 +40,13 @@ struct DayStats {
     models: HashMap<String, ModelTotals>,
     #[serde(rename = "toolsByName")]
     tools_by_name: HashMap<String, u64>,
-    projects: HashMap<String, Value>,
+    projects: HashMap<String, ProjStats>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+struct ProjStats {
+    msgs: u64,
+    tokens: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -145,6 +153,45 @@ fn parse_transcript(text: &str) -> FileAgg {
     agg
 }
 
+/// Id da conversa (pasta em `brain/`) de um transcript
+/// `brain/<id>/.system_generated/logs/transcript.jsonl`.
+fn conversa_do_transcript(path: &Path) -> Option<String> {
+    Some(
+        path.parent()?
+            .parent()?
+            .parent()?
+            .file_name()?
+            .to_string_lossy()
+            .to_string(),
+    )
+}
+
+/// Pasta (nome) de cada conversa, pelo `history.jsonl` ao lado de `brain/`. Vale a
+/// ultima entrada de cada conversa.
+fn projetos_das_conversas(brain: &Path) -> HashMap<String, String> {
+    let mut mapa = HashMap::new();
+    let Some(raiz) = brain.parent() else {
+        return mapa;
+    };
+    let Ok(conteudo) = fs::read_to_string(raiz.join("history.jsonl")) else {
+        return mapa;
+    };
+    for linha in conteudo.lines() {
+        let Ok(o) = serde_json::from_str::<Value>(linha) else {
+            continue;
+        };
+        let id = o.get("conversationId").and_then(Value::as_str);
+        let pasta = o
+            .get("workspace")
+            .and_then(Value::as_str)
+            .and_then(crate::tokens_projeto::nome_da_pasta);
+        if let (Some(id), Some(pasta)) = (id, pasta) {
+            mapa.insert(id.to_string(), pasta);
+        }
+    }
+    mapa
+}
+
 fn list_transcript_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let Ok(entries) = fs::read_dir(root) else {
@@ -202,6 +249,7 @@ fn collect_from_dir(root: &Path) -> Value {
         cache.retain(|path, _| files.contains(path));
     }
 
+    let projetos = projetos_das_conversas(root);
     let mut days: HashMap<String, DayStats> = HashMap::new();
     let mut sessions: Vec<Value> = Vec::new();
     let mut hour_counts: HashMap<String, u64> = HashMap::new();
@@ -229,6 +277,11 @@ fn collect_from_dir(root: &Path) -> Value {
                 }
                 for (name, count) in &src.tools_by_name {
                     *day.tools_by_name.entry(name.clone()).or_default() += count;
+                }
+                if let Some(proj) = conversa_do_transcript(path).and_then(|id| projetos.get(&id)) {
+                    let acc = day.projects.entry(proj.clone()).or_default();
+                    acc.msgs += src.msgs;
+                    acc.tokens += src.models.values().map(|m| m.input + m.out).sum::<u64>();
                 }
             }
             if let Some(ts) = &entry.agg.first_ts {
