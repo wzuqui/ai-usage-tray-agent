@@ -54,11 +54,29 @@
               <p class="sub" id="usage-sub"></p>
             </div>
             <div class="usage-head-actions">
+              <div class="usage-periodo" id="usage-periodo-wrap">
+                <select id="usage-periodo" title="Período dos gráficos">
+                  <option value="auto">Período: padrão</option>
+                  <option value="5h">Últimas 5h</option>
+                  <option value="24h">Últimas 24h</option>
+                  <option value="7d">Últimos 7 dias</option>
+                  <option value="30d">Últimos 30 dias</option>
+                  <option value="90d">Últimos 90 dias</option>
+                  <option value="365d">Último ano</option>
+                  <option value="custom">Personalizado…</option>
+                </select>
+                <span class="usage-periodo-custom" id="usage-periodo-custom" hidden>
+                  <input type="datetime-local" id="usage-periodo-de" aria-label="Início do período">
+                  <span aria-hidden="true">–</span>
+                  <input type="datetime-local" id="usage-periodo-ate" aria-label="Fim do período">
+                </span>
+                <span class="usage-divider" aria-hidden="true"></span>
+              </div>
               <button type="button" class="usage-reorder-btn" id="usage-reorder-btn" title="Reordenar os provedores arrastando os cards">Reordenar</button>
-              <span class="usage-divider" aria-hidden="true"></span>
+              <span class="usage-divider usage-divider-reorder" aria-hidden="true"></span>
               <div class="usage-chart-toggle" id="usage-chart-label">
                 <span>Gráfico</span>
-                <label class="switch" title="Mostrar o gráfico de uso das últimas 5h abaixo de cada janela"><input type="checkbox" id="usage-chart-toggle"><span class="switch-track"></span></label>
+                <label class="switch" title="Mostrar o gráfico de uso abaixo de cada janela"><input type="checkbox" id="usage-chart-toggle"><span class="switch-track"></span></label>
               </div>
             </div>
           </div>
@@ -288,6 +306,7 @@
           <div class="panel">
             <div class="tabs settings-tabs">
               <button class="on" data-stab="geral">Geral</button>
+              <button data-stab="historico">Histórico</button>
               <button data-stab="envio">Envio</button>
               <button data-stab="codex">Codex</button>
               <button data-stab="claude">Claude</button>
@@ -321,6 +340,34 @@
                 <div class="field">
                   <label class="check"><input type="checkbox" id="set-autostart"><span id="set-autostartLabel">Iniciar com o sistema</span></label>
                   <div class="desc">Inicia o app automaticamente no login.</div>
+                </div>
+              </div>
+
+              <!-- Histórico de uso (comandos próprios, fora do auto-save geral) -->
+              <div class="stab" data-spanel="historico" id="set-historico">
+                <div class="field">
+                  <label class="check"><input type="checkbox" id="set-histGravar"><span>Gravar histórico de uso</span></label>
+                  <div class="desc">Guarda em disco a % de uso de cada conta para os gráficos da tela "Uso atual". Só grava quando o valor muda, então ocupa pouco espaço. Desligado, o que já foi gravado continua visível.</div>
+                </div>
+                <div class="field">
+                  <label for="set-histRetencao">Guardar por</label>
+                  <select id="set-histRetencao">
+                    <option value="7">7 dias</option>
+                    <option value="30">30 dias</option>
+                    <option value="90">90 dias</option>
+                    <option value="180">6 meses</option>
+                    <option value="365">1 ano</option>
+                    <option value="730">2 anos</option>
+                    <option value="0">Sem limite</option>
+                  </select>
+                  <div class="desc">O que for mais antigo que isso é apagado automaticamente.</div>
+                </div>
+                <div class="field">
+                  <div class="desc" id="set-histInfo"></div>
+                  <div id="set-histErro" class="field-warn" hidden></div>
+                </div>
+                <div class="field">
+                  <button type="button" class="btn" id="set-histLimpar">Apagar histórico</button>
                 </div>
               </div>
 
@@ -1071,18 +1118,14 @@
 
     <div id="pill" class="pill hide"></div>
     <div id="tip" class="tip hide"></div>
+    <!-- Confirmação genérica (confirmar.ts): título, texto e botão preenchidos na hora. -->
     <div id="modal-overlay" class="modal-overlay hide">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-        <div class="modal-title" id="modal-title">Desabilitar o gráfico?</div>
-        <div class="modal-body">
-          O histórico de uso é mantido apenas em memória. Ao desabilitar o gráfico,
-          <b>os dados coletados serão perdidos</b>. Você pode reativar depois, mas a
-          coleta recomeça do zero.
-        </div>
-        <label class="modal-check"><input type="checkbox" id="modal-dontask"> Não perguntar novamente</label>
+        <div class="modal-title" id="modal-title"></div>
+        <div class="modal-body" id="modal-body"></div>
         <div class="modal-actions">
           <button type="button" id="modal-cancel" class="btn">Cancelar</button>
-          <button type="button" id="modal-confirm" class="btn btn-primary">Desabilitar</button>
+          <button type="button" id="modal-confirm" class="btn btn-primary"></button>
         </div>
       </div>
     </div>

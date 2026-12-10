@@ -360,6 +360,11 @@ pub struct Prefs {
     /// anteriores.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notificacoes_resets: Option<NotificacoesResetsConfig>,
+    /// Historico de uso persistente (gravar? por quantos dias?). Mora em
+    /// `contas.json` para manter `config.json` compativel com versoes anteriores.
+    /// Se uma versao anterior regravar este arquivo sem ele, volta o padrao.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub historico: Option<HistoricoConfig>,
     /// Estado de deduplicacao das notificacoes de resets bonus ja enviadas.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_notif_estado: Option<ResetsNotifEstado>,
@@ -411,6 +416,38 @@ impl BarraMonitoresConfig {
             }
         }
         self.selecionados = unicos;
+    }
+}
+
+/// Historico de uso persistente (ver `historico.rs`). Editado pela aba
+/// "Histórico" das Configuracoes (comando `set_historico`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HistoricoConfig {
+    /// Grava a % de uso a cada coleta. Desligado, nada novo e' gravado, mas o que
+    /// ja' existe continua visivel ate' sair da retencao.
+    pub gravar: bool,
+    /// Por quantos dias guardar. 0 = sem limite.
+    pub retencao_dias: u32,
+}
+
+/// Retencao padrao do historico: 1 ano.
+const HISTORICO_RETENCAO_PADRAO_DIAS: u32 = 365;
+/// Retencao maxima aceita (alem disso, use 0 = sem limite).
+const HISTORICO_RETENCAO_MAX_DIAS: u32 = 3650;
+
+impl Default for HistoricoConfig {
+    fn default() -> Self {
+        Self {
+            gravar: true,
+            retencao_dias: HISTORICO_RETENCAO_PADRAO_DIAS,
+        }
+    }
+}
+
+impl HistoricoConfig {
+    pub fn normalizar(&mut self) {
+        self.retencao_dias = self.retencao_dias.min(HISTORICO_RETENCAO_MAX_DIAS);
     }
 }
 
@@ -598,6 +635,13 @@ impl Prefs {
         cfg
     }
 
+    /// Ajustes do historico de uso (normalizados).
+    pub fn historico(&self) -> HistoricoConfig {
+        let mut cfg = self.historico.clone().unwrap_or_default();
+        cfg.normalizar();
+        cfg
+    }
+
     /// Estado de deduplicacao das notificacoes de resets bonus.
     pub fn resets_notif_estado(&self) -> ResetsNotifEstado {
         self.resets_notif_estado.clone().unwrap_or_default()
@@ -747,6 +791,16 @@ pub fn definir_envio_tokens_projeto(config_dir: &Path, enviar: bool) -> Result<(
     let mut prefs = ler_prefs_sem_trava(config_dir);
     prefs.envio_tokens_projeto = enviar.then_some(true);
     gravar_prefs_sem_trava(config_dir, &prefs)
+}
+
+/// Grava os ajustes do historico de uso em `contas.json`.
+pub fn definir_historico(config_dir: &Path, mut ajustes: HistoricoConfig) -> Result<HistoricoConfig, String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    ajustes.normalizar();
+    prefs.historico = Some(ajustes.clone());
+    gravar_prefs_sem_trava(config_dir, &prefs)?;
+    Ok(ajustes)
 }
 
 /// Grava as preferencias de notificacao de resets bonus em `contas.json`.

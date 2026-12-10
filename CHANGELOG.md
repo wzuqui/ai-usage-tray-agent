@@ -29,6 +29,21 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 
 ## [Não lançado]
 
+### Adicionado
+- Uso atual: o histórico dos gráficos agora fica gravado em disco e não se perde mais ao fechar ou atualizar o app (o histórico das últimas 5h que estava só em memória é descartado uma única vez, nesta atualização).
+- Uso atual: filtro de período nos gráficos (5h, 24h, 7 dias, 30 dias, 90 dias, 1 ano ou um intervalo personalizado); por padrão, a sessão mostra 5h e a semanal 7 dias.
+- Uso atual: os períodos em que o app ficou fechado aparecem como um vão no gráfico, em vez de uma linha ligando os pontos.
+- Configurações: nova aba "Histórico" para ligar ou desligar a gravação, escolher por quanto tempo guardar (padrão: 1 ano; de 7 dias a 2 anos, ou sem limite), ver o espaço usado em disco e apagar o histórico.
+
+### Alterado
+- Uso atual: desligar o "Gráfico" agora só oculta os gráficos, sem apagar o histórico.
+- Versão web: a tela "Uso atual" ganhou o filtro de período e o interruptor "Gráfico" (guardados no navegador).
+
+### Corrigido
+- Versão web: a tela "Uso atual" não mostra mais uma pílula vazia no canto superior direito.
+
+## [0.2.84] - 2026-12-10
+
 ### Alterado
 - Dashboards: Claude, Codex e Gemini agora ficam numa tela só, "Dashboards", com um card de resumo por provedor no topo (tokens dos últimos 30 dias, % do total, mensagens, sessões e modelo mais usado) e uma seção por provedor que pode ser recolhida, no app e na versão web.
 

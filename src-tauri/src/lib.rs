@@ -19,6 +19,7 @@ mod codex_local_dashboard;
 mod contas;
 mod gemini_dashboard;
 mod gemini_usage;
+mod historico;
 mod http_server;
 mod resets;
 mod sessao_auto_codex;
@@ -126,16 +127,18 @@ impl Default for EnvioConfig {
 }
 
 /// Preferencias da tela "Uso atual". Por enquanto so' o liga/desliga do mini
-/// grafico de linha (historico das ultimas 5h). Gerenciado pelo toggle da propria
-/// tela (comando `set_usage_chart`), nao pelo painel de Configuracoes.
+/// grafico de linha. Gerenciado pelo toggle da propria tela (comando
+/// `set_usage_chart`), nao pelo painel de Configuracoes. E' so' visual: a gravacao
+/// do historico e' decidida por `HistoricoConfig`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct UsoAtualConfig {
-    /// Exibe o mini grafico abaixo de cada janela. Com `false`, o grafico some da
-    /// tela e o backend para de gravar (e limpa) o historico em memoria.
+    /// Exibe o mini grafico abaixo de cada janela.
     grafico: bool,
-    /// Mostrar o aviso "os dados serao perdidos" ao desabilitar o grafico. Vira
-    /// `false` quando o usuario marca "Nao perguntar novamente".
+    /// Legado: aviso "os dados serao perdidos" ao desligar o grafico, de quando o
+    /// historico era so' em memoria. Nao e' mais usado (desligar o grafico nao
+    /// apaga nada), mas fica no `config.json` porque o formato dele nao pode mudar
+    /// (ver `config_json_mantem_o_formato_da_versao_anterior`).
     avisar_ao_desligar: bool,
 }
 
@@ -493,10 +496,6 @@ struct RuntimeSnapshot {
     /// Historico curto dos ultimos envios (anel), exibido na tela "Envio de dados"
     /// em tempo (quase) real. Mais novos no fim; limitado a `SEND_LOG_MAX`.
     send_log: Vec<SendLogEntry>,
-    /// Amostras do uso ao longo do tempo (anel em memoria), para os mini-graficos
-    /// de linha da tela "Uso atual". Mais novas no fim; podadas para as ultimas
-    /// `USAGE_HISTORY_WINDOW_SECS`. So' vive enquanto o app roda (sem disco).
-    usage_history: Vec<UsageSample>,
 }
 
 impl RuntimeSnapshot {
@@ -543,26 +542,8 @@ struct SendLogEntry {
 /// Quantas entradas de envio manter no anel em memoria.
 const SEND_LOG_MAX: usize = 50;
 
-/// Uma amostra do uso num instante, para os mini-graficos de linha da tela "Uso
-/// atual": a % de cada janela (sessao 5h, semanal 7d) de cada conta, pela chave da
-/// conta. `None` numa janela (ou a conta ausente) = sem dado naquele momento
-/// (desabilitada/com erro); a UI trata como "sem ponto".
-#[derive(Debug, Clone, Serialize)]
-struct UsageSample {
-    /// ISO-8601 (RFC 3339) em UTC do momento da coleta.
-    t: String,
-    valores: BTreeMap<String, (Option<f64>, Option<f64>)>,
-}
-
-/// Janela do historico dos mini-graficos: ultimas 5 horas (a mesma janela da
-/// sessao). Por escolha de produto, tanto o grafico da sessao quanto o semanal
-/// mostram apenas este intervalo — o historico e' so' em memoria (some ao fechar).
-const USAGE_HISTORY_WINDOW_SECS: i64 = 5 * 60 * 60;
-/// Teto de amostras no anel (rede de seguranca contra relogio irregular); a 5s de
-/// intervalo, 5h dao' ~3600 pontos.
-const USAGE_HISTORY_MAX: usize = 6000;
-/// Quantos pontos, no maximo, cada serie devolve para a UI (reduzida por stride).
-const USAGE_CHART_POINTS: usize = 120;
+/// Quantos pontos, no maximo, cada serie do historico devolve para a UI.
+const USAGE_CHART_POINTS: usize = 240;
 
 /// Dados da atualizacao disponivel detectada por `check_for_updates`, consumidos
 /// pela janela de novidades (`update.html`) via `get_pending_update`. Guardamos
@@ -593,6 +574,8 @@ struct SharedState {
     sessao_auto_gemini: Mutex<SessaoAutoState>,
     /// Cache em memoria dos resets bonus (banked/promocionais) por conta.
     resets: resets::EstadoResets,
+    /// Historico de uso persistente (tsink em disco).
+    historico: historico::Historico,
 }
 
 /// Estado em memoria da reabertura automatica. Nao vai para o disco: e' so' o
@@ -815,6 +798,10 @@ pub fn run() {
             set_envio_tokens_projeto,
             clear_send_log,
             set_usage_chart,
+            get_usage_history,
+            get_historico,
+            set_historico,
+            limpar_historico,
             set_contas_ordem,
             check_updates_now,
             get_pending_update,
@@ -877,7 +864,11 @@ pub fn run() {
                 sessao_auto_codex: sessao_auto_codex::Estado::default(),
                 sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
                 resets: resets::EstadoResets::default(),
+                historico: historico::Historico::novo(paths.config_dir.join("historico")),
             });
+            shared
+                .historico
+                .configurar(contas::ler_prefs(&paths.config_dir).historico().retencao_dias);
 
             app.manage(paths.clone());
             app.manage(shared.clone());
@@ -951,8 +942,10 @@ pub fn run() {
                     // o app e' tray-only, entao impede a saida e segue rodando.
                     api.prevent_exit();
                 } else if let Some(state) = app_handle.try_state::<Arc<SharedState>>() {
-                    // Saida real (menu "Sair" -> app.exit): sinaliza o worker.
+                    // Saida real (menu "Sair" -> app.exit): sinaliza o worker e
+                    // fecha o historico (descarrega o WAL do tsink).
                     state.stop.store(true, Ordering::Relaxed);
+                    state.historico.fechar();
                 }
             }
         });
@@ -1098,16 +1091,10 @@ fn save_settings(
             || anterior.habilitado != gravado.habilitado;
         if let Some(shared) = app.try_state::<Arc<SharedState>>() {
             if grupo_mudou {
-                // Limpa metrica e historico de 5h do Gemini ao trocar de grupo de cota,
+                // Limpa metrica e historico do Gemini ao trocar de grupo de cota,
                 // para nao misturar amostras de cotas diferentes no grafico.
-                let mut snapshot = lock_snapshot(shared.inner());
-                snapshot.metrics.remove("gemini");
-                for amostra in &mut snapshot.usage_history {
-                    amostra.valores.remove("gemini");
-                }
-                snapshot
-                    .usage_history
-                    .retain(|amostra| !amostra.valores.is_empty());
+                lock_snapshot(shared.inner()).metrics.remove("gemini");
+                shared.historico.apagar_conta("gemini");
             }
             if grupo_mudou || sessao_auto_mudou {
                 // Destrava a protecao anti-loop imediatamente ao mudar grupo ou
@@ -1232,8 +1219,7 @@ fn entradas_de_uso(
 /// snapshot ja' coletado pelo worker e a lista de contas do disco.
 fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
     // Le' config e contas fora do lock (I/O de disco); depois trava o snapshot so'
-    // o tempo de montar as series do historico (downsample, sem I/O) e clonar as
-    // metricas — sem clonar o anel inteiro de amostras.
+    // o tempo de clonar as metricas. O historico vem a parte (`get_usage_history`).
     let config = read_config(paths);
     let chart_enabled = config.uso_atual.grafico;
     let prefs = contas::ler_prefs(&paths.config_dir);
@@ -1250,22 +1236,6 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
         let cards: Vec<Value> = entradas
             .iter()
             .map(|entrada| {
-                // Com o grafico desligado, devolve series vazias (o anel ja' e' limpo
-                // no worker; aqui garante que a UI nunca receba pontos residuais).
-                let serie = |semanal: bool| {
-                    if !chart_enabled {
-                        return Vec::new();
-                    }
-                    downsample_usage(&snapshot.usage_history, |amostra| {
-                        amostra.valores.get(&entrada.chave).and_then(|par| {
-                            if semanal {
-                                par.1
-                            } else {
-                                par.0
-                            }
-                        })
-                    })
-                };
                 let resumo_reset = resumos_resets.get(&entrada.chave);
                 json!({
                     "chave": entrada.chave,
@@ -1274,7 +1244,6 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
                     "principal": entrada.principal,
                     "habilitado": entrada.habilitado,
                     "metric": snapshot.metrics.get(&entrada.chave),
-                    "history": { "session": serie(false), "weekly": serie(true) },
                     "resetsDisponiveis": resumo_reset.map(|r| r.quantidade).unwrap_or(0),
                     "proximoResetExpiraEm": resumo_reset.and_then(|r| r.proximo_expira_em.clone()),
                 })
@@ -1286,7 +1255,7 @@ fn usage_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
         "paused": paused,
         "lastError": last_error,
         "chartEnabled": chart_enabled,
-        "chartWarnOnDisable": config.uso_atual.avisar_ao_desligar,
+        "historicoGravando": prefs.historico().gravar,
         "totalResetsDisponiveis": total_resets_disponiveis,
         "contas": cards,
     })
@@ -1588,30 +1557,123 @@ fn clear_send_log(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedSt
     envio_value(paths.inner(), shared.inner())
 }
 
-/// Liga/desliga o mini grafico da tela "Uso atual", persistindo em
-/// `config.usoAtual.grafico`. Ao desligar, limpa o historico em memoria na hora
-/// (para de gravar e "exclui os dados"). Se `dont_ask_again` vier `Some(true)`,
-/// desliga tambem o aviso de perda de dados (`avisarAoDesligar`). Devolve o estado
-/// de uso ja' atualizado (com `chartEnabled`/`chartWarnOnDisable` e o historico
-/// refletindo a escolha).
+/// Mostra/oculta o mini grafico da tela "Uso atual", persistindo em
+/// `config.usoAtual.grafico`. So' visual: nao mexe na gravacao do historico (ver
+/// `set_historico`). Devolve o estado de uso ja' atualizado.
 #[tauri::command]
 fn set_usage_chart(
     paths: State<'_, RuntimePaths>,
     shared: State<'_, Arc<SharedState>>,
     enabled: bool,
-    dont_ask_again: Option<bool>,
 ) -> Result<Value, String> {
     let mut config = read_config(paths.inner());
     config.uso_atual.grafico = enabled;
-    if dont_ask_again == Some(true) {
-        config.uso_atual.avisar_ao_desligar = false;
-    }
     write_config(paths.inner(), &config)
         .map_err(|error| format!("falha ao salvar config.json: {error}"))?;
-    if !enabled {
-        lock_snapshot(shared.inner()).usage_history.clear();
-    }
     Ok(usage_value(paths.inner(), shared.inner()))
+}
+
+/// Series do historico de uso de todas as contas, para os mini graficos da tela
+/// "Uso atual" (app e servidor HTTP — so' leitura). `sessao`/`semanal` trazem o
+/// intervalo `{ de, ate }` (ms desde a epoca) de cada grafico; ausente, vale o
+/// padrao da janela (5h para a sessao, 7d para a semanal), terminando agora.
+/// Resposta: `{ contas: { <chave>: { session: [...], weekly: [...] } }, sessao:
+/// { de, ate }, semanal: { de, ate } }` — os pontos no formato de
+/// `historico::Historico::serie`.
+pub(crate) fn usage_history_value(paths: &RuntimePaths, shared: &Arc<SharedState>, args: &Value) -> Value {
+    let config = read_config(paths);
+    let prefs = contas::ler_prefs(&paths.config_dir);
+    let entradas = entradas_de_uso(&config, &paths.config_dir, &prefs);
+    let agora = historico::agora_ms();
+    let intervalo = |chave: &str, padrao_ms: i64| -> (i64, i64) {
+        let obj = args.get(chave);
+        let ate = obj
+            .and_then(|o| o.get("ate"))
+            .and_then(Value::as_i64)
+            .unwrap_or(agora)
+            .min(agora);
+        let de = obj
+            .and_then(|o| o.get("de"))
+            .and_then(Value::as_i64)
+            .unwrap_or(ate - padrao_ms);
+        (de.min(ate), ate)
+    };
+    let sessao = intervalo("sessao", 5 * 60 * 60 * 1000);
+    let semanal = intervalo("semanal", 7 * 24 * 60 * 60 * 1000);
+    // Distancia entre pontos a partir da qual a linha quebra (app fechado): alguns
+    // batimentos ou alguns intervalos de coleta, o que for maior.
+    let intervalo_ms = i64::try_from(config.intervalo_segundos).unwrap_or(10) * 1000;
+    let vao = (historico::BATIMENTO_MS * 5 / 2).max(intervalo_ms * 5 / 2);
+    let mut contas_json = serde_json::Map::new();
+    for entrada in entradas.iter().filter(|e| e.habilitado) {
+        let h = &shared.historico;
+        contas_json.insert(
+            entrada.chave.clone(),
+            json!({
+                "session": h.serie(&entrada.chave, historico::Janela::Sessao, sessao.0, sessao.1, USAGE_CHART_POINTS, vao),
+                "weekly": h.serie(&entrada.chave, historico::Janela::Semanal, semanal.0, semanal.1, USAGE_CHART_POINTS, vao),
+            }),
+        );
+    }
+    json!({
+        "contas": contas_json,
+        "sessao": { "de": sessao.0, "ate": sessao.1 },
+        "semanal": { "de": semanal.0, "ate": semanal.1 },
+    })
+}
+
+#[tauri::command]
+fn get_usage_history(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+    sessao: Option<Value>,
+    semanal: Option<Value>,
+) -> Value {
+    let args = json!({ "sessao": sessao, "semanal": semanal });
+    usage_history_value(paths.inner(), shared.inner(), &args)
+}
+
+/// Estado do historico para a aba "Histórico" das Configuracoes.
+fn historico_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
+    let ajustes = contas::ler_prefs(&paths.config_dir).historico();
+    json!({
+        "gravar": ajustes.gravar,
+        "retencaoDias": ajustes.retencao_dias,
+        "bytes": shared.historico.bytes_em_disco(),
+        "maisAntigo": shared.historico.mais_antigo()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|d| d.to_rfc3339()),
+        "erro": shared.historico.erro(),
+    })
+}
+
+#[tauri::command]
+fn get_historico(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedState>>) -> Value {
+    historico_value(paths.inner(), shared.inner())
+}
+
+/// Grava as opcoes do historico. Reduzir a retencao apaga na hora o que ficou de
+/// fora (a UI confirma antes). Devolve o estado ja' atualizado.
+#[tauri::command]
+fn set_historico(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+    gravar: bool,
+    retencao_dias: u32,
+) -> Result<Value, String> {
+    let gravado = contas::definir_historico(
+        &paths.config_dir,
+        contas::HistoricoConfig { gravar, retencao_dias },
+    )?;
+    shared.historico.configurar(gravado.retencao_dias);
+    Ok(historico_value(paths.inner(), shared.inner()))
+}
+
+/// Apaga todo o historico de uso guardado em disco.
+#[tauri::command]
+fn limpar_historico(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedState>>) -> Result<Value, String> {
+    shared.historico.apagar_tudo()?;
+    Ok(historico_value(paths.inner(), shared.inner()))
 }
 
 /// Define a ordem dos cards da tela "Uso atual" (chaves de conta), gravada em
@@ -2466,7 +2528,9 @@ fn run_collection_cycle<R: Runtime>(
 
     // Registra uma amostra no historico (anel em memoria) para os mini-graficos da
     // tela "Uso atual". Roda apos os dois provedores terem atualizado o snapshot.
-    push_usage_sample(shared, config.uso_atual.grafico);
+    if prefs.historico().gravar {
+        registrar_historico(shared);
+    }
 
     // Se a janela de 5h do Claude expirou e a reabertura automatica esta' ligada,
     // manda a mensagem que abre uma nova. Nao bloqueia: a chamada ao CLI vai para
@@ -4262,84 +4326,28 @@ fn clear_last_error(shared: &Arc<SharedState>) {
     snapshot.last_error = None;
 }
 
-/// Registra uma amostra do uso atual no anel de historico (em memoria) e poda o
-/// que passou da janela de 5h. Chamado uma vez por ciclo de coleta, depois que
-/// todas as contas ja' atualizaram o snapshot. Grava a % de cada janela por conta;
-/// conta com erro (ou sem nenhuma janela) fica de fora daquela amostra. Uma amostra
-/// totalmente vazia (nenhum dado ainda) e' ignorada para nao abrir "furos" no
-/// comeco.
-///
-/// Com `enabled == false` (grafico desligado na tela "Uso atual"), nao grava e
-/// limpa o historico ja' acumulado — para de gravar e "exclui os dados".
-fn push_usage_sample(shared: &Arc<SharedState>, enabled: bool) {
-    let mut snapshot = lock_snapshot(shared);
-    if !enabled {
-        if !snapshot.usage_history.is_empty() {
-            snapshot.usage_history.clear();
-        }
-        return;
+/// Registra a coleta no historico persistente: a % de cada janela por conta.
+/// Chamado uma vez por ciclo, depois que todas as contas atualizaram o snapshot.
+/// Conta com erro (ou sem nenhuma janela) fica de fora — vira um vao no grafico.
+fn registrar_historico(shared: &Arc<SharedState>) {
+    let valores: BTreeMap<String, (Option<f64>, Option<f64>)> = {
+        let snapshot = lock_snapshot(shared);
+        snapshot
+            .metrics
+            .iter()
+            .filter(|(_, metric)| metric.status != "erro" && metric.erro.is_none())
+            .map(|(chave, metric)| {
+                (
+                    chave.clone(),
+                    (metric.uso_percentual, metric.uso_percentual_7d),
+                )
+            })
+            .filter(|(_, (sessao, semanal))| sessao.is_some() || semanal.is_some())
+            .collect()
+    };
+    if !valores.is_empty() {
+        shared.historico.registrar(historico::agora_ms(), &valores);
     }
-    let valores: BTreeMap<String, (Option<f64>, Option<f64>)> = snapshot
-        .metrics
-        .iter()
-        .filter(|(_, metric)| metric.status != "erro" && metric.erro.is_none())
-        .map(|(chave, metric)| {
-            (
-                chave.clone(),
-                (metric.uso_percentual, metric.uso_percentual_7d),
-            )
-        })
-        .filter(|(_, (sessao, semanal))| sessao.is_some() || semanal.is_some())
-        .collect();
-    if valores.is_empty() {
-        return;
-    }
-    snapshot.usage_history.push(UsageSample {
-        t: Utc::now().to_rfc3339(),
-        valores,
-    });
-    prune_usage_history(&mut snapshot.usage_history);
-}
-
-/// Poda o anel de historico: descarta amostras mais velhas que a janela de 5h
-/// (relativas a' amostra mais recente) e aplica o teto de contagem.
-fn prune_usage_history(history: &mut Vec<UsageSample>) {
-    if let Some(newest) = history
-        .last()
-        .and_then(|sample| DateTime::parse_from_rfc3339(&sample.t).ok())
-    {
-        let cutoff = newest - chrono::Duration::seconds(USAGE_HISTORY_WINDOW_SECS);
-        history.retain(|sample| {
-            DateTime::parse_from_rfc3339(&sample.t)
-                .map(|when| when >= cutoff)
-                .unwrap_or(true)
-        });
-    }
-    let excess = history.len().saturating_sub(USAGE_HISTORY_MAX);
-    if excess > 0 {
-        history.drain(0..excess);
-    }
-}
-
-/// Reduz o historico a no maximo `USAGE_CHART_POINTS` pontos (stride uniforme,
-/// sempre incluindo a ultima amostra), extraindo um valor por amostra via `pick`.
-/// Pontos sem valor (provedor desabilitado/erro naquele instante) sao omitidos.
-/// Formato: `[{ "t": <iso>, "pct": <num> }, ...]`, em ordem cronologica.
-fn downsample_usage(
-    history: &[UsageSample],
-    pick: impl Fn(&UsageSample) -> Option<f64>,
-) -> Vec<Value> {
-    let n = history.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let stride = n.div_ceil(USAGE_CHART_POINTS).max(1);
-    history
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| i % stride == 0 || *i == n - 1)
-        .filter_map(|(_, sample)| pick(sample).map(|pct| json!({ "t": sample.t, "pct": pct })))
-        .collect()
 }
 
 /// Registra um erro de runtime (estado + log) SEM atualizar o tray. Usado dentro
@@ -6394,6 +6402,7 @@ exit /b 1
             sessao_auto_codex: sessao_auto_codex::Estado::default(),
             sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
             resets: resets::EstadoResets::default(),
+            historico: historico::Historico::novo(base.join("historico")),
         });
         // O gatilho do recurso: coleta bem-sucedida da conta do CLI sem janela de sessao.
         {
