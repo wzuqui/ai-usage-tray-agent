@@ -841,7 +841,8 @@ pub fn run() {
             set_conta_widget,
             set_conta_barra,
             set_conta_enviada,
-            set_conta_principal
+            set_conta_principal,
+            list_taskbar_monitors
         ])
         .setup(|app| {
             // Janela unica do app (Dashboard + Configuracoes) e' criada sob demanda
@@ -966,6 +967,34 @@ struct SaveSettings {
     gemini: Option<contas::GeminiConfig>,
     #[serde(default, rename = "notificacoesResets")]
     notificacoes_resets: Option<contas::NotificacoesResetsConfig>,
+    #[serde(default, rename = "barraMonitores")]
+    barra_monitores: Option<contas::BarraMonitoresConfig>,
+}
+
+fn list_taskbar_monitors_value() -> Value {
+    #[cfg(target_os = "windows")]
+    {
+        serde_json::to_value(taskbar_widget::list_monitors()).unwrap_or_else(|_| json!([]))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        json!([])
+    }
+}
+
+#[tauri::command]
+fn list_taskbar_monitors() -> Value {
+    list_taskbar_monitors_value()
+}
+
+#[cfg(target_os = "windows")]
+fn apply_taskbar_monitors(cfg: &contas::BarraMonitoresConfig) {
+    let filter = match cfg.modo.as_str() {
+        "todos" => taskbar_widget::MonitorFilter::Todos,
+        "selecionados" => taskbar_widget::MonitorFilter::Selecionados(cfg.selecionados.clone()),
+        _ => taskbar_widget::MonitorFilter::Principal,
+    };
+    taskbar_widget::set_monitors(filter);
 }
 
 /// Estado exposto ao painel de configuracoes: o config.json (normalizado), a
@@ -1001,6 +1030,9 @@ fn settings_value<R: Runtime>(app: &AppHandle<R>, paths: &RuntimePaths) -> Value
         "geminiCli": gemini_usage::cli_status(&gemini.caminho_cli),
         // Preferencias de notificacao de resets bonus: moram no `contas.json`.
         "notificacoesResets": prefs.notificacoes_resets(),
+        // Preferencia de monitores da barra de tarefas (Windows) e lista detectada.
+        "barraMonitores": prefs.barra_monitores(),
+        "barraMonitoresDisponiveis": list_taskbar_monitors_value(),
     });
     value["config"] = serde_json::to_value(&config).unwrap_or(Value::Null);
     value
@@ -1088,6 +1120,13 @@ fn save_settings(
     }
     if let Some(notificacoes) = settings.notificacoes_resets {
         contas::definir_notificacoes_resets(&paths.config_dir, notificacoes)?;
+    }
+    if let Some(barra_monitores) = settings.barra_monitores {
+        let gravado = contas::definir_barra_monitores(&paths.config_dir, barra_monitores)?;
+        #[cfg(target_os = "windows")]
+        apply_taskbar_monitors(&gravado);
+        #[cfg(not(target_os = "windows"))]
+        let _ = gravado;
     }
     if !config.providers.codex.habilitado {
         if let Some(shared) = app.try_state::<Arc<SharedState>>() {
@@ -3816,6 +3855,7 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
                 taskbar_widget::set_side(config.barra_tarefas.lado_esquerdo());
                 taskbar_widget::set_font_size(config.barra_tarefas.tamanho_fonte_pt());
                 taskbar_widget::set_font_color(config.barra_tarefas.cor_fonte_rgb());
+                apply_taskbar_monitors(&prefs.barra_monitores());
                 let ordem_barra: Vec<String> = ordem_dos_provedores(config, &prefs)
                     .into_iter()
                     .map(|p| p.chave().to_string())

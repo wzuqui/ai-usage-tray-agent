@@ -29,6 +29,11 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 
 ## [Não lançado]
 
+### Adicionado
+- Barra de tarefas (Windows): suporte a múltiplos monitores — escolha exibir os indicadores apenas no monitor principal, em todos os monitores ou somente nas telas selecionadas (em Configurações → Barra de tarefas).
+
+## [0.2.79] - 2026-12-09
+
 ### Corrigido
 - Gemini: impede que uma janela de terminal abra e feche sozinha no Windows durante a coleta periódica e a reabertura automática da sessão.
 

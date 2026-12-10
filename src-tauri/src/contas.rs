@@ -363,6 +363,50 @@ pub struct Prefs {
     /// Estado de deduplicacao das notificacoes de resets bonus ja enviadas.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_notif_estado: Option<ResetsNotifEstado>,
+    /// Em quais monitores exibir o indicador da barra de tarefas do Windows.
+    /// Mora em `contas.json` para manter `config.json` compativel com versoes
+    /// anteriores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub barra_monitores: Option<BarraMonitoresConfig>,
+}
+
+/// Preferencia de monitores para o indicador da barra de tarefas do Windows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BarraMonitoresConfig {
+    /// `"principal"` (padrao), `"todos"` ou `"selecionados"`.
+    pub modo: String,
+    /// Identificadores dos monitores (ex.: `["\\\\.\\DISPLAY1", "\\\\.\\DISPLAY2"]`)
+    /// quando `modo == "selecionados"`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selecionados: Vec<String>,
+}
+
+impl Default for BarraMonitoresConfig {
+    fn default() -> Self {
+        Self {
+            modo: "principal".to_string(),
+            selecionados: Vec::new(),
+        }
+    }
+}
+
+impl BarraMonitoresConfig {
+    pub fn normalizar(&mut self) {
+        self.modo = match self.modo.trim().to_ascii_lowercase().as_str() {
+            "todos" => "todos".to_string(),
+            "selecionados" => "selecionados".to_string(),
+            _ => "principal".to_string(),
+        };
+        let mut unicos: Vec<String> = Vec::new();
+        for item in &self.selecionados {
+            let limpo = item.trim();
+            if !limpo.is_empty() && !unicos.iter().any(|x| x.eq_ignore_ascii_case(limpo)) {
+                unicos.push(limpo.to_string());
+            }
+        }
+        self.selecionados = unicos;
+    }
 }
 
 /// Preferencias do usuario para notificacoes de resets bonus.
@@ -520,6 +564,13 @@ impl Prefs {
     pub fn resets_notif_estado(&self) -> ResetsNotifEstado {
         self.resets_notif_estado.clone().unwrap_or_default()
     }
+
+    /// Preferencias de monitores da barra de tarefas (normalizadas).
+    pub fn barra_monitores(&self) -> BarraMonitoresConfig {
+        let mut cfg = self.barra_monitores.clone().unwrap_or_default();
+        cfg.normalizar();
+        cfg
+    }
 }
 
 pub fn ler_prefs(config_dir: &Path) -> Prefs {
@@ -656,6 +707,19 @@ pub fn definir_notificacoes_resets(
     let mut prefs = ler_prefs_sem_trava(config_dir);
     ajustes.normalizar();
     prefs.notificacoes_resets = Some(ajustes.clone());
+    gravar_prefs_sem_trava(config_dir, &prefs)?;
+    Ok(ajustes)
+}
+
+/// Grava as preferencias de monitores da barra de tarefas em `contas.json`.
+pub fn definir_barra_monitores(
+    config_dir: &Path,
+    mut ajustes: BarraMonitoresConfig,
+) -> Result<BarraMonitoresConfig, String> {
+    let _trava = trava();
+    let mut prefs = ler_prefs_sem_trava(config_dir);
+    ajustes.normalizar();
+    prefs.barra_monitores = Some(ajustes.clone());
     gravar_prefs_sem_trava(config_dir, &prefs)?;
     Ok(ajustes)
 }
@@ -1108,5 +1172,43 @@ mod tests {
         assert!(legado.habilitado);
         assert_eq!(legado.grupo, "maior");
         assert!(!legado.enviar_loki);
+    }
+
+    #[test]
+    fn barra_monitores_normaliza_e_persiste() {
+        let dir = pasta("barra-monitores");
+        let padrao = ler_prefs(&dir).barra_monitores();
+        assert_eq!(padrao.modo, "principal");
+        assert!(padrao.selecionados.is_empty());
+
+        let gravado = definir_barra_monitores(
+            &dir,
+            BarraMonitoresConfig {
+                modo: " SELECIONADOS ".to_string(),
+                selecionados: vec![
+                    " \\\\.\\DISPLAY1 ".to_string(),
+                    "".to_string(),
+                    "\\\\.\\display1".to_string(),
+                    "\\\\.\\DISPLAY2".to_string(),
+                ],
+            },
+        )
+        .unwrap();
+        assert_eq!(gravado.modo, "selecionados");
+        assert_eq!(
+            gravado.selecionados,
+            vec!["\\\\.\\DISPLAY1".to_string(), "\\\\.\\DISPLAY2".to_string()]
+        );
+        assert_eq!(ler_prefs(&dir).barra_monitores(), gravado);
+
+        let invalido = definir_barra_monitores(
+            &dir,
+            BarraMonitoresConfig {
+                modo: "qualquer-coisa".to_string(),
+                selecionados: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(invalido.modo, "principal");
     }
 }

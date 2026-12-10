@@ -1,26 +1,30 @@
 //! Widgets nativos que desenham o uso de IA dentro da barra de tarefas do
-//! Windows, um elemento por provedor (Codex, Claude).
+//! Windows, um elemento por provedor (Codex, Claude, Gemini), com suporte a
+//! multiplos monitores (`Shell_TrayWnd` + `Shell_SecondaryTrayWnd`).
 //!
-//! Para cada provedor habilitado cria uma pequena janela e a torna filha da
-//! `Shell_TrayWnd` (a janela da barra de tarefas) via Win32 `SetParent`,
-//! desenhando duas linhas com GDI:
+//! Para cada barra selecionada e cada provedor habilitado cria uma pequena
+//! janela e a torna filha da barra via Win32 `SetParent`, desenhando duas
+//! linhas com GDI:
 //!
 //! ```text
 //!         Claude
 //! 20% (2:36h) | 50% (2d)
 //! ```
 //!
-//! Cuidados: DPI, reposicionamento periodico, recriacao se o Explorer reiniciar,
-//! cor de texto pela cor real da barra e fundo transparente por color-key.
+//! Cuidados: DPI por monitor, reposicionamento periodico, recriacao se o
+//! Explorer reiniciar ou monitores mudarem, cor de texto pela cor real da barra
+//! e fundo transparente por color-key.
 
 #![cfg(target_os = "windows")]
 
 use core::ffi::c_void;
-use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 
+use serde::Serialize;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -46,18 +50,79 @@ const SLOTS: [(&str, &str); 3] = [
 ];
 const SLOT_COUNT: usize = SLOTS.len();
 
+/// Informacao de um monitor que possui barra de tarefas visivel no Windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskbarMonitorInfo {
+    /// Identificador do dispositivo de exibicao no Windows (ex.: `\\.\DISPLAY1`).
+    pub id: String,
+    /// Numero sequencial (1, 2, 3...) em ordem estavel (principal primeiro).
+    pub numero: usize,
+    pub principal: bool,
+    pub largura: i32,
+    pub altura: i32,
+}
+
+/// Em quais barras de tarefas do Windows exibir os indicadores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MonitorFilter {
+    /// Apenas na barra do monitor principal (`Shell_TrayWnd`, comportamento padrao).
+    Principal,
+    /// Em todos os monitores com barra de tarefas visivel.
+    Todos,
+    /// Apenas nos monitores cujos ids (`\\.\DISPLAY1`, ...) estao nesta lista.
+    Selecionados(Vec<String>),
+}
+
+impl MonitorFilter {
+    fn matches(&self, device_id: &str, is_primary: bool) -> bool {
+        match self {
+            MonitorFilter::Principal => is_primary,
+            MonitorFilter::Todos => true,
+            MonitorFilter::Selecionados(ids) => {
+                ids.iter().any(|id| id.eq_ignore_ascii_case(device_id))
+            }
+        }
+    }
+}
+
 struct ProviderState {
     key: &'static str,
     label: &'static str,
     enabled: bool,
     detail: String,
-    /// HWND da janela (0 = inexistente). Guardado como isize porque HWND nao e' `Send`.
-    hwnd: isize,
+    /// HWNDs das janelas ativas deste provedor (uma por barra de tarefas ativa).
+    /// Guardados como isize porque HWND nao e' `Send`.
+    hwnds: Vec<isize>,
+}
+
+/// Estado local (thread dos widgets) de uma barra de tarefas ativa.
+struct BarState {
+    is_primary: bool,
+    /// HWND do widget de cada slot nesta barra (0 = inexistente).
+    widgets: [isize; SLOT_COUNT],
+    /// Ultima borda conhecida de um widget vizinho (-1 = nenhuma).
+    sticky_strip: i32,
+    /// Quantos ticks seguidos o vizinho nao foi detectado.
+    strip_missing: i32,
+    /// Ultimo lado configurado observado (-1 = nenhum).
+    last_side: i32,
+}
+
+impl BarState {
+    fn new(is_primary: bool) -> Self {
+        Self {
+            is_primary,
+            widgets: [0; SLOT_COUNT],
+            sticky_strip: -1,
+            strip_missing: 0,
+            last_side: -1,
+        }
+    }
 }
 
 static STATE: OnceLock<Mutex<Vec<ProviderState>>> = OnceLock::new();
-/// HWND da `Shell_TrayWnd` atual (para detectar reinicio do Explorer).
-static TASKBAR_HWND: AtomicIsize = AtomicIsize::new(0);
+static MONITORS: OnceLock<Mutex<MonitorFilter>> = OnceLock::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
 /// Deslocamento horizontal (px): negativo move para a esquerda, positivo para a direita.
@@ -115,11 +180,40 @@ fn state() -> &'static Mutex<Vec<ProviderState>> {
                     label,
                     enabled: false,
                     detail: String::new(),
-                    hwnd: 0,
+                    hwnds: Vec::new(),
                 })
                 .collect(),
         )
     })
+}
+
+fn monitors_lock() -> std::sync::MutexGuard<'static, MonitorFilter> {
+    MONITORS
+        .get_or_init(|| Mutex::new(MonitorFilter::Principal))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Define em quais monitores os indicadores da barra de tarefas aparecem.
+/// Aplicado no proximo tick (~1s) da thread dos widgets.
+pub fn set_monitors(filter: MonitorFilter) {
+    *monitors_lock() = filter;
+}
+
+/// Lista os monitores que possuem barra de tarefas visivel no Windows, em ordem
+/// estavel (monitor principal primeiro, depois da esquerda para a direita).
+pub fn list_monitors() -> Vec<TaskbarMonitorInfo> {
+    let bars = unsafe { discover_taskbars() };
+    bars.into_iter()
+        .enumerate()
+        .map(|(i, bar)| TaskbarMonitorInfo {
+            id: bar.device_id,
+            numero: i + 1,
+            principal: bar.is_primary,
+            largura: bar.width,
+            altura: bar.height,
+        })
+        .collect()
 }
 
 /// Trava o estado recuperando de um eventual envenenamento do Mutex (panic
@@ -133,18 +227,13 @@ fn lock_state() -> std::sync::MutexGuard<'static, Vec<ProviderState>> {
 }
 
 thread_local! {
-    /// Fonte cacheada por altura da barra (recriada quando a altura muda).
-    static FONT_CACHE: RefCell<Option<(i32, HFONT)>> = const { RefCell::new(None) };
-    /// Cor de fundo/color-key amostrada da barra, por provedor (CLR_INVALID = ainda nao amostrada).
-    static KEY_COLORS: RefCell<[u32; SLOT_COUNT]> = const { RefCell::new([CLR_INVALID; SLOT_COUNT]) };
-    /// Ultima borda conhecida de um widget vizinho (-1 = nenhuma). Para o lado
-    /// direito guarda a borda esquerda do vizinho; para o esquerdo, a direita.
-    static STICKY_STRIP: Cell<i32> = const { Cell::new(-1) };
-    /// Quantos ticks seguidos o vizinho nao foi detectado.
-    static STRIP_MISSING: Cell<i32> = const { Cell::new(0) };
-    /// Ultimo lado configurado observado (-1 = nenhum), para resetar o sticky
-    /// quando o lado muda (as bordas guardadas tem semantica diferente por lado).
-    static LAST_SIDE: Cell<i32> = const { Cell::new(-1) };
+    /// Fontes cacheadas por altura em pixels (suporta monitores com DPIs diferentes
+    /// sem destruir/recriar HFONT a cada paint).
+    static FONT_CACHE: RefCell<BTreeMap<i32, HFONT>> = const { RefCell::new(BTreeMap::new()) };
+    /// Cor de fundo/color-key amostrada da barra, por HWND do widget.
+    static KEY_COLORS: RefCell<BTreeMap<isize, u32>> = const { RefCell::new(BTreeMap::new()) };
+    /// Barras de tarefas atualmente gerenciadas, indexadas pelo HWND da barra.
+    static BARS: RefCell<BTreeMap<isize, BarState>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Ticks (~segundos) que mantemos a ultima posicao do vizinho quando ele some
@@ -219,30 +308,33 @@ fn font_color_override() -> Option<COLORREF> {
     }
 }
 
-/// Atualiza um provedor (habilitado + linha de detalhe) e pede repintura.
+/// Atualiza um provedor (habilitado + linha de detalhe) e pede repintura em
+/// todas as barras ativas.
 ///
 /// A criacao/destruicao das janelas acontece na thread dos widgets (proximo
 /// tick do timer); aqui apenas guardamos o estado e avisamos para repintar.
 pub fn set_provider(key: &str, enabled: bool, detail: String) {
-    let hwnd = {
+    let hwnds = {
         let mut slots = lock_state();
         match slots.iter_mut().find(|slot| slot.key == key) {
             Some(slot) => {
                 slot.enabled = enabled;
                 slot.detail = detail;
-                slot.hwnd
+                slot.hwnds.clone()
             }
-            None => 0,
+            None => Vec::new(),
         }
     };
-    if hwnd != 0 {
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(hwnd as *mut c_void)),
-                WM_APP_UPDATE,
-                WPARAM(0),
-                LPARAM(0),
-            );
+    for hwnd in hwnds {
+        if hwnd != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut c_void)),
+                    WM_APP_UPDATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
         }
     }
 }
@@ -319,56 +411,217 @@ unsafe fn register_class() {
     RegisterClassW(&class);
 }
 
-/// Garante que cada provedor habilitado tenha sua janela criada, anexada a barra
-/// correta e posicionada; destroi as janelas de provedores desabilitados.
-unsafe fn maintain() {
-    let taskbar = match FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
-        Ok(handle) => handle,
-        Err(_) => return,
-    };
+struct DiscoveredTaskbar {
+    hwnd: isize,
+    device_id: String,
+    is_primary: bool,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+}
 
-    // Explorer reiniciou? As janelas filhas morreram junto com a barra antiga.
-    let previous = TASKBAR_HWND.swap(taskbar.0 as isize, Ordering::SeqCst);
-    if previous != taskbar.0 as isize {
-        let mut slots = lock_state();
-        for slot in slots.iter_mut() {
-            slot.hwnd = 0;
-        }
+fn is_class_name(name: &[u16], expected: &str) -> bool {
+    name.iter().copied().eq(expected.encode_utf16())
+}
+
+unsafe extern "system" fn taskbar_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<DiscoveredTaskbar>);
+    if !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let mut class_buf = [0u16; 64];
+    let len = GetClassNameW(hwnd, &mut class_buf);
+    if len <= 0 {
+        return BOOL(1);
+    }
+    let slice = &class_buf[..len as usize];
+    let is_primary_class = is_class_name(slice, "Shell_TrayWnd");
+    let is_secondary_class = !is_primary_class && is_class_name(slice, "Shell_SecondaryTrayWnd");
+    if !is_primary_class && !is_secondary_class {
+        return BOOL(1);
     }
 
-    // Snapshot do estado para nao chamar Win32 segurando o lock.
-    let snapshot: Vec<(usize, bool, isize)> = {
-        let slots = lock_state();
-        slots
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = core::mem::size_of::<MONITORINFOEXW>() as u32;
+    let ok = GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut MONITORINFO).as_bool();
+
+    let (device_id, is_primary, left, top, width, height) = if ok {
+        let nul = info
+            .szDevice
             .iter()
-            .enumerate()
-            .map(|(index, slot)| (index, slot.enabled, slot.hwnd))
-            .collect()
+            .position(|&c| c == 0)
+            .unwrap_or(info.szDevice.len());
+        let dev = String::from_utf16_lossy(&info.szDevice[..nul]);
+        let r = info.monitorInfo.rcMonitor;
+        let primary = is_primary_class || (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+        (
+            dev,
+            primary,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+        )
+    } else {
+        let fallback_id = if is_primary_class {
+            "primary".to_string()
+        } else {
+            format!("secondary-{}", hwnd.0 as isize)
+        };
+        (fallback_id, is_primary_class, 0, 0, 0, 0)
     };
 
-    // Cria/destroi janelas conforme o estado habilitado.
-    let mut updates: Vec<(usize, isize)> = Vec::new();
-    for (index, enabled, hwnd) in &snapshot {
-        let exists = *hwnd != 0 && IsWindow(Some(HWND(*hwnd as *mut c_void))).as_bool();
-        if *enabled && !exists {
-            if let Some(handle) = create_widget(taskbar, *index) {
-                updates.push((*index, handle.0 as isize));
+    list.push(DiscoveredTaskbar {
+        hwnd: hwnd.0 as isize,
+        device_id,
+        is_primary,
+        left,
+        top,
+        width,
+        height,
+    });
+    BOOL(1)
+}
+
+/// Enumera todas as barras de tarefas visiveis no Windows (principal e
+/// secundarias), ordenadas de forma estavel: principal primeiro, depois da
+/// esquerda para a direita (e de cima para baixo).
+unsafe fn discover_taskbars() -> Vec<DiscoveredTaskbar> {
+    let mut bars: Vec<DiscoveredTaskbar> = Vec::new();
+    let _ = EnumWindows(
+        Some(taskbar_enum_proc),
+        LPARAM(&mut bars as *mut Vec<DiscoveredTaskbar> as isize),
+    );
+    bars.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.left.cmp(&b.left))
+            .then_with(|| a.top.cmp(&b.top))
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
+    bars
+}
+
+/// Garante que cada barra de tarefas selecionada tenha os widgets habilitados
+/// criados, anexados e posicionados; destroi widgets de barras desmarcadas,
+/// desconectadas ou de provedores desabilitados.
+unsafe fn maintain() {
+    let filter = monitors_lock().clone();
+    let active_bars: Vec<DiscoveredTaskbar> = discover_taskbars()
+        .into_iter()
+        .filter(|bar| filter.matches(&bar.device_id, bar.is_primary))
+        .collect();
+
+    // Remove barras que sumiram (Explorer reiniciou, monitor desconectado ou
+    // usuario desmarcou o monitor nas Configuracoes) e destroi seus widgets.
+    let mut removed_widgets: Vec<isize> = Vec::new();
+    BARS.with(|bars| {
+        let mut map = bars.borrow_mut();
+        let stale: Vec<isize> = map
+            .keys()
+            .copied()
+            .filter(|hwnd| !active_bars.iter().any(|b| b.hwnd == *hwnd))
+            .collect();
+        for bar_hwnd in stale {
+            if let Some(bar) = map.remove(&bar_hwnd) {
+                for w in bar.widgets {
+                    if w != 0 {
+                        removed_widgets.push(w);
+                    }
+                }
             }
-        } else if !*enabled && *hwnd != 0 {
-            if exists {
-                let _ = DestroyWindow(HWND(*hwnd as *mut c_void));
-            }
-            updates.push((*index, 0));
         }
-    }
-    if !updates.is_empty() {
-        let mut slots = lock_state();
-        for (index, hwnd) in updates {
-            slots[index].hwnd = hwnd;
+        for bar in &active_bars {
+            map.entry(bar.hwnd)
+                .or_insert_with(|| BarState::new(bar.is_primary));
+        }
+    });
+    for w in removed_widgets {
+        KEY_COLORS.with(|cache| {
+            cache.borrow_mut().remove(&w);
+        });
+        let handle = HWND(w as *mut c_void);
+        if IsWindow(Some(handle)).as_bool() {
+            let _ = DestroyWindow(handle);
         }
     }
 
-    position_widgets(taskbar);
+    // Snapshot dos provedores habilitados (sem segurar lock durante Win32).
+    let enabled_flags: [bool; SLOT_COUNT] = {
+        let slots = lock_state();
+        let mut flags = [false; SLOT_COUNT];
+        for (i, slot) in slots.iter().enumerate().take(SLOT_COUNT) {
+            flags[i] = slot.enabled;
+        }
+        flags
+    };
+
+    // Para cada barra ativa, cria/destroi widgets conforme `enabled_flags`.
+    for bar_info in &active_bars {
+        let taskbar = HWND(bar_info.hwnd as *mut c_void);
+        let current_widgets = BARS.with(|bars| {
+            bars.borrow()
+                .get(&bar_info.hwnd)
+                .map(|b| b.widgets)
+                .unwrap_or([0; SLOT_COUNT])
+        });
+
+        let mut updated_widgets = current_widgets;
+        for (index, &enabled) in enabled_flags.iter().enumerate() {
+            let w = current_widgets[index];
+            let exists = w != 0 && IsWindow(Some(HWND(w as *mut c_void))).as_bool();
+            if enabled && !exists {
+                if let Some(handle) = create_widget(taskbar, index) {
+                    updated_widgets[index] = handle.0 as isize;
+                } else {
+                    updated_widgets[index] = 0;
+                }
+            } else if !enabled && w != 0 {
+                if exists {
+                    let _ = DestroyWindow(HWND(w as *mut c_void));
+                }
+                KEY_COLORS.with(|cache| {
+                    cache.borrow_mut().remove(&w);
+                });
+                updated_widgets[index] = 0;
+            }
+        }
+
+        BARS.with(|bars| {
+            if let Some(bar) = bars.borrow_mut().get_mut(&bar_info.hwnd) {
+                bar.widgets = updated_widgets;
+                bar.is_primary = bar_info.is_primary;
+            }
+        });
+    }
+
+    // Sincroniza a lista de HWNDs ativos no STATE para que `set_provider`
+    // consiga notificar todas as barras via `WM_APP_UPDATE`.
+    let hwnds_by_slot: [Vec<isize>; SLOT_COUNT] = BARS.with(|bars| {
+        let map = bars.borrow();
+        let mut acc: [Vec<isize>; SLOT_COUNT] = std::array::from_fn(|_| Vec::new());
+        for bar in map.values() {
+            for (i, &w) in bar.widgets.iter().enumerate() {
+                if w != 0 {
+                    acc[i].push(w);
+                }
+            }
+        }
+        acc
+    });
+    {
+        let mut slots = lock_state();
+        for (i, slot) in slots.iter_mut().enumerate().take(SLOT_COUNT) {
+            slot.hwnds = hwnds_by_slot[i].clone();
+        }
+    }
+
+    // Posiciona os widgets em cada barra ativa.
+    for bar_info in &active_bars {
+        position_widgets(HWND(bar_info.hwnd as *mut c_void));
+    }
 }
 
 unsafe fn create_widget(taskbar: HWND, index: usize) -> Option<HWND> {
@@ -418,43 +671,77 @@ unsafe fn create_widget(taskbar: HWND, index: usize) -> Option<HWND> {
     Some(hwnd)
 }
 
-/// Aplica a logica de "carencia" (sticky) ao limite detectado do vizinho: se ele
-/// sumiu temporariamente da deteccao (ex.: painel de config. rapidas aberto),
-/// mantem a ultima posicao por `STRIP_GRACE_TICKS` ticks. Reseta o estado quando
-/// o lado configurado muda, pois a borda guardada tem semantica diferente.
-fn sticky_boundary(detected: Option<i32>, side_left: bool) -> Option<i32> {
-    let side = side_left as i32;
-    if LAST_SIDE.get() != side {
-        LAST_SIDE.set(side);
-        STICKY_STRIP.set(-1);
-        STRIP_MISSING.set(0);
-    }
-    match detected {
-        Some(value) => {
-            STICKY_STRIP.set(value);
-            STRIP_MISSING.set(0);
-            Some(value)
+/// Aplica a logica de "carencia" (sticky) ao limite detectado do vizinho, por
+/// barra de tarefas: se ele sumiu temporariamente da deteccao (ex.: painel de
+/// config. rapidas aberto), mantem a ultima posicao por `STRIP_GRACE_TICKS`
+/// ticks. Reseta o estado quando o lado configurado muda.
+fn sticky_boundary(bar_hwnd: isize, detected: Option<i32>, side_left: bool) -> Option<i32> {
+    BARS.with(|bars| {
+        let mut map = bars.borrow_mut();
+        let Some(bar) = map.get_mut(&bar_hwnd) else {
+            return detected;
+        };
+        let side = side_left as i32;
+        if bar.last_side != side {
+            bar.last_side = side;
+            bar.sticky_strip = -1;
+            bar.strip_missing = 0;
         }
-        None => {
-            let missing = STRIP_MISSING.get() + 1;
-            STRIP_MISSING.set(missing);
-            let last = STICKY_STRIP.get();
-            if last >= 0 && missing < STRIP_GRACE_TICKS {
-                Some(last)
-            } else {
-                STICKY_STRIP.set(-1);
-                None
+        match detected {
+            Some(value) => {
+                bar.sticky_strip = value;
+                bar.strip_missing = 0;
+                Some(value)
+            }
+            None => {
+                bar.strip_missing += 1;
+                if bar.sticky_strip >= 0 && bar.strip_missing < STRIP_GRACE_TICKS {
+                    Some(bar.sticky_strip)
+                } else {
+                    bar.sticky_strip = -1;
+                    None
+                }
+            }
+        }
+    })
+}
+
+/// Encontra a borda esquerda da area de bandeja/relogio a direita da barra.
+/// Na barra principal e' `TrayNotifyWnd`; em barras secundarias tenta
+/// `ClockButton` / `TrayClockWClass` antes de cair na borda direita da barra.
+unsafe fn right_anchor_in_client(taskbar: HWND, is_primary: bool) -> Option<i32> {
+    if is_primary {
+        if let Ok(tray) = FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), PCWSTR::null()) {
+            if let Some(x) = window_left_in_client(taskbar, tray) {
+                return Some(x);
             }
         }
     }
+    for class in [w!("ClockButton"), w!("TrayClockWClass")] {
+        if let Ok(clock) = FindWindowExW(Some(taskbar), None, class, PCWSTR::null()) {
+            if let Some(x) = window_left_in_client(taskbar, clock) {
+                return Some(x);
+            }
+        }
+    }
+    None
 }
 
-/// Posiciona os widgets habilitados, empilhados horizontalmente. Por padrao
-/// ancora a direita (a esquerda da bandeja ou de outros widgets embutidos na
-/// faixa direita). Com `lado = "esquerda"` ancora a esquerda (a direita de
-/// eventuais widgets na ponta esquerda), util com o menu Iniciar centralizado.
-/// O `deslocamento` (negativo = esquerda, positivo = direita) vale nos dois.
+/// Posiciona os widgets habilitados em `taskbar`, empilhados horizontalmente.
+/// Por padrao ancora a direita (a esquerda da bandeja/relogio ou de outros
+/// widgets embutidos na faixa direita). Com `lado = "esquerda"` ancora a
+/// esquerda (a direita de eventuais widgets na ponta esquerda). O
+/// `deslocamento` (negativo = esquerda, positivo = direita) vale nos dois.
 unsafe fn position_widgets(taskbar: HWND) {
+    let bar_hwnd = taskbar.0 as isize;
+    let Some((bar_widgets, is_primary)) = BARS.with(|bars| {
+        bars.borrow()
+            .get(&bar_hwnd)
+            .map(|b| (b.widgets, b.is_primary))
+    }) else {
+        return;
+    };
+
     let dpi = {
         let value = GetDpiForWindow(taskbar);
         if value == 0 {
@@ -474,20 +761,22 @@ unsafe fn position_widgets(taskbar: HWND) {
         return;
     }
 
-    // Lista de widgets habilitados, na ordem da esquerda para a direita.
-    // Monta a lista de widgets habilitados e a ORDENA pela ordem configurada (por
-    // chave). O `index` continua sendo o índice de criação no STATE (usado para a
-    // janela/paint e o cache de cor); só a ordem de iteração — e portanto o
-    // posicionamento — muda. Leva `label`/`key` de cada slot para não depender do
-    // `SLOTS[index]` (que assumiria a ordem canônica fixa).
+    // Monta a lista de widgets habilitados desta barra e a ORDENA pela ordem
+    // configurada (por chave). O `index` continua sendo o indice no STATE.
     let order = order_lock().clone();
     let layout: Vec<(usize, isize, String, &'static str)> = {
         let slots = lock_state();
         let mut rows: Vec<(usize, isize, String, &'static str, &'static str)> = slots
             .iter()
             .enumerate()
-            .filter(|(_, slot)| slot.enabled && slot.hwnd != 0)
-            .map(|(index, slot)| (index, slot.hwnd, slot.detail.clone(), slot.label, slot.key))
+            .filter_map(|(index, slot)| {
+                let hwnd = *bar_widgets.get(index)?;
+                if slot.enabled && hwnd != 0 {
+                    Some((index, hwnd, slot.detail.clone(), slot.label, slot.key))
+                } else {
+                    None
+                }
+            })
             .collect();
         rows.sort_by_key(|(_, _, _, _, key)| {
             order.iter().position(|k| k == key).unwrap_or(usize::MAX)
@@ -509,18 +798,13 @@ unsafe fn position_widgets(taskbar: HWND) {
     // Calcula (x, largura) de cada widget conforme o lado.
     let mut placements: Vec<(usize, isize, i32, i32)> = Vec::with_capacity(layout.len());
 
-    // Janelas-filhas estreitas da barra (widgets de terceiros: monitores de rede,
-    // botao de clima, etc.) em coordenadas de cliente. Usadas para ancorar o
-    // widget colado ao *cluster* vizinho, caminhando por janelas contiguas.
     let widgets = strip_widgets(taskbar, scale);
-    // Tolerancia de "encostado": vao maximo entre um widget e o proximo do cluster.
     let gap_tol = (24.0 * scale) as i32;
     let bar_width = taskbar_rect.right - taskbar_rect.left;
 
     if side_left {
-        // Borda esquerda: a direita do cluster de widgets de terceiro colado na
-        // ponta esquerda da barra; senao, a propria borda esquerda (cliente x = 0).
         let strip = sticky_boundary(
+            bar_hwnd,
             cluster_edge_left(&widgets, taskbar_rect.left, gap_tol, bar_width),
             true,
         );
@@ -531,7 +815,6 @@ unsafe fn position_widgets(taskbar: HWND) {
             }
         }
         let mut x_left = boundary + gap + offset;
-        // Posiciona da esquerda para a direita (o primeiro da lista fica mais a esquerda).
         for (index, hwnd, detail, label) in layout.iter() {
             let width = measure_text(label, font, scale).max(measure_text(detail, font, scale));
             let x = x_left.max(0);
@@ -539,15 +822,9 @@ unsafe fn position_widgets(taskbar: HWND) {
             x_left = x + width + between;
         }
     } else {
-        // Borda direita: a esquerda da bandeja e, caminhando dali para a esquerda,
-        // a esquerda do cluster de widgets de terceiro colados a ela (monitores de
-        // rede, etc.). Comeca na borda esquerda da bandeja (ou na ponta direita da
-        // barra, se a bandeja nao for encontrada).
-        let tray_left = FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), PCWSTR::null())
-            .ok()
-            .and_then(|tray| window_left_in_client(taskbar, tray));
-        let base = tray_left.unwrap_or(taskbar_rect.right);
+        let base = right_anchor_in_client(taskbar, is_primary).unwrap_or(taskbar_rect.right);
         let strip = sticky_boundary(
+            bar_hwnd,
             cluster_edge_right(&widgets, base, gap_tol, bar_width),
             false,
         );
@@ -559,7 +836,6 @@ unsafe fn position_widgets(taskbar: HWND) {
             }
         }
         let mut x_right = boundary - gap + offset;
-        // Posiciona da direita para a esquerda (o ultimo da lista fica mais a direita).
         for (index, hwnd, detail, label) in layout.iter().rev() {
             let width = measure_text(label, font, scale).max(measure_text(detail, font, scale));
             let x = (x_right - width).max(0);
@@ -570,10 +846,12 @@ unsafe fn position_widgets(taskbar: HWND) {
 
     // Aplica posicao + cor de fundo (color-key) amostrada da barra atras de cada
     // widget, para o ClearType misturar contra a cor verdadeira (sem halo cinza).
-    for (index, hwnd, x, width) in placements {
+    for (_index, hwnd, x, width) in placements {
         let widget = HWND(hwnd as *mut c_void);
         let bar = sample_bar_color(widget).unwrap_or_else(|| compute_colors().1);
-        KEY_COLORS.with(|cache| cache.borrow_mut()[index] = bar.0);
+        KEY_COLORS.with(|cache| {
+            cache.borrow_mut().insert(hwnd, bar.0);
+        });
         let _ = SetLayeredWindowAttributes(widget, bar, 0, LWA_COLORKEY);
         let _ = SetWindowPos(widget, Some(HWND_TOP), x, 0, width, height, SWP_NOACTIVATE);
         let _ = InvalidateRect(Some(widget), None, true);
@@ -797,17 +1075,12 @@ fn font_pixel_height(dpi: u32) -> i32 {
 fn get_font(dpi: u32) -> HFONT {
     let px = font_pixel_height(dpi);
     FONT_CACHE.with(|cache| {
-        let mut slot = cache.borrow_mut();
-        if let Some((cached_px, font)) = *slot {
-            if cached_px == px {
-                return font;
-            }
-            unsafe {
-                let _ = DeleteObject(HGDIOBJ(font.0));
-            }
+        let mut map = cache.borrow_mut();
+        if let Some(&font) = map.get(&px) {
+            return font;
         }
 
-        // Segoe UI 9pt, regular (FW_NORMAL).
+        // Segoe UI, regular (FW_NORMAL).
         let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
         let font = unsafe {
             CreateFontW(
@@ -827,7 +1100,7 @@ fn get_font(dpi: u32) -> HFONT {
                 PCWSTR(face.as_ptr()),
             )
         };
-        *slot = Some((px, font));
+        map.insert(px, font);
         font
     })
 }
@@ -872,8 +1145,13 @@ unsafe fn paint(hwnd: HWND) {
         // Cor de fundo/color-key amostrada da barra (mesma usada no color-key da
         // janela); o texto fica preto em barra clara e branco em barra escura.
         let key = {
-            let stored =
-                KEY_COLORS.with(|cache| cache.borrow().get(index).copied().unwrap_or(CLR_INVALID));
+            let stored = KEY_COLORS.with(|cache| {
+                cache
+                    .borrow()
+                    .get(&(hwnd.0 as isize))
+                    .copied()
+                    .unwrap_or(CLR_INVALID)
+            });
             if stored == CLR_INVALID {
                 compute_colors().1
             } else {
@@ -1093,14 +1371,71 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_DESTROY => {
             let index = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+            let raw = hwnd.0 as isize;
+            KEY_COLORS.with(|cache| {
+                cache.borrow_mut().remove(&raw);
+            });
+            BARS.with(|bars| {
+                for bar in bars.borrow_mut().values_mut() {
+                    if let Some(slot) = bar.widgets.get_mut(index) {
+                        if *slot == raw {
+                            *slot = 0;
+                        }
+                    }
+                }
+            });
             let mut slots = lock_state();
             if let Some(slot) = slots.get_mut(index) {
-                if slot.hwnd == hwnd.0 as isize {
-                    slot.hwnd = 0;
-                }
+                slot.hwnds.retain(|&h| h != raw);
             }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_filter_principal_aceita_apenas_primario() {
+        let filtro = MonitorFilter::Principal;
+        assert!(filtro.matches(r"\\.\DISPLAY1", true));
+        assert!(!filtro.matches(r"\\.\DISPLAY2", false));
+    }
+
+    #[test]
+    fn monitor_filter_todos_aceita_qualquer_monitor() {
+        let filtro = MonitorFilter::Todos;
+        assert!(filtro.matches(r"\\.\DISPLAY1", true));
+        assert!(filtro.matches(r"\\.\DISPLAY2", false));
+        assert!(filtro.matches(r"\\.\DISPLAY3", false));
+    }
+
+    #[test]
+    fn monitor_filter_selecionados_compara_sem_diferenciar_caixa() {
+        let filtro = MonitorFilter::Selecionados(vec![
+            r"\\.\DISPLAY1".to_string(),
+            r"\\.\display3".to_string(),
+        ]);
+        assert!(filtro.matches(r"\\.\display1", true));
+        assert!(!filtro.matches(r"\\.\DISPLAY2", false));
+        assert!(filtro.matches(r"\\.\DISPLAY3", false));
+
+        let vazio = MonitorFilter::Selecionados(Vec::new());
+        assert!(!vazio.matches(r"\\.\DISPLAY1", true));
+    }
+
+    #[test]
+    fn is_class_name_identifica_barras_windows() {
+        let primary: Vec<u16> = "Shell_TrayWnd".encode_utf16().collect();
+        let secondary: Vec<u16> = "Shell_SecondaryTrayWnd".encode_utf16().collect();
+        let other: Vec<u16> = "Button".encode_utf16().collect();
+
+        assert!(is_class_name(&primary, "Shell_TrayWnd"));
+        assert!(!is_class_name(&primary, "Shell_SecondaryTrayWnd"));
+        assert!(is_class_name(&secondary, "Shell_SecondaryTrayWnd"));
+        assert!(!is_class_name(&other, "Shell_TrayWnd"));
     }
 }

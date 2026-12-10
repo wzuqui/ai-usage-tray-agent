@@ -45,6 +45,17 @@ interface NotificacoesResetsConfig {
   lembrete24h: boolean;
   som: boolean;
 }
+interface BarraMonitoresConfig {
+  modo: string;
+  selecionados: string[];
+}
+interface TaskbarMonitorInfo {
+  id: string;
+  numero: number;
+  principal: boolean;
+  largura: number;
+  altura: number;
+}
 interface BarraConfig {
   lado: string;
   deslocamento: number;
@@ -109,6 +120,10 @@ interface SettingsData {
   geminiCli?: GeminiCliStatus;
   /** Preferências de notificação de resets bônus. Moram no contas.json. */
   notificacoesResets?: NotificacoesResetsConfig;
+  /** Preferência de monitores da barra de tarefas (Windows). Mora no contas.json. */
+  barraMonitores?: BarraMonitoresConfig;
+  /** Monitores detectados com barra de tarefas visível no Windows. */
+  barraMonitoresDisponiveis?: TaskbarMonitorInfo[];
 }
 /** Sessão automática de uma conta do Codex (memória do backend), na lista de
  * contas. O `aviso` diz por que nada está sendo enviado agora (sem janela de 5h,
@@ -119,6 +134,7 @@ interface SaveSettings {
   autostart: boolean;
   gemini: GeminiConfig;
   notificacoesResets: NotificacoesResetsConfig;
+  barraMonitores: BarraMonitoresConfig;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -132,6 +148,75 @@ const setRadio = (name: string, value: string): void => {
 };
 
 let geminiCliInstalled = false;
+let barraMonitoresDisponiveis: TaskbarMonitorInfo[] = [];
+let barraMonitoresSelecionados: string[] = [];
+
+function normBarraMonitoresModo(value: string | undefined): "principal" | "todos" | "selecionados" {
+  return value === "todos" || value === "selecionados" ? value : "principal";
+}
+
+function renderBarraMonitores(): void {
+  const modo = normBarraMonitoresModo($<HTMLSelectElement>("set-barraMonitoresModo").value);
+  const mostrarLista = modo === "selecionados";
+  const lista = $("set-barraMonitoresLista");
+  const btnAtualizar = $("set-barraMonitoresAtualizar");
+  lista.hidden = !mostrarLista;
+  btnAtualizar.hidden = !mostrarLista;
+
+  if (!mostrarLista) return;
+
+  const selecionadosLower = new Set(barraMonitoresSelecionados.map((id) => id.toLowerCase()));
+  const itens: string[] = [];
+  const vistos = new Set<string>();
+
+  for (const m of barraMonitoresDisponiveis) {
+    const lower = m.id.toLowerCase();
+    vistos.add(lower);
+    const checked = selecionadosLower.has(lower) ? " checked" : "";
+    const detalhes: string[] = [];
+    if (m.principal) detalhes.push("Principal");
+    if (m.largura > 0 && m.altura > 0) detalhes.push(`${m.largura}×${m.altura}`);
+    const sufixo = detalhes.length > 0 ? ` <span class="monitor-meta">(${escapeHtml(detalhes.join(" · "))})</span>` : "";
+    itens.push(
+      `<label class="monitor-chip"><input type="checkbox" data-monitor-id="${escapeHtml(m.id)}"${checked}><span>Tela ${m.numero}${sufixo}</span></label>`,
+    );
+  }
+
+  // Preserva monitores salvos que estejam desconectados no momento, permitindo desmarcá-los.
+  for (const id of barraMonitoresSelecionados) {
+    if (vistos.has(id.toLowerCase())) continue;
+    itens.push(
+      `<label class="monitor-chip offline"><input type="checkbox" data-monitor-id="${escapeHtml(id)}" checked><span>${escapeHtml(id)} <span class="monitor-meta">(desconectado)</span></span></label>`,
+    );
+  }
+
+  if (itens.length === 0) {
+    lista.innerHTML = `<div class="desc">Nenhum monitor com barra de tarefas detectado.</div>`;
+  } else {
+    lista.innerHTML = itens.join("");
+  }
+}
+
+function readBarraMonitoresSelecionados(): string[] {
+  const lista = $("set-barraMonitoresLista");
+  if (lista.hidden) return barraMonitoresSelecionados;
+  const marcados: string[] = [];
+  lista.querySelectorAll<HTMLInputElement>("input[data-monitor-id]").forEach((input) => {
+    const id = input.dataset.monitorId;
+    if (input.checked && id) marcados.push(id);
+  });
+  barraMonitoresSelecionados = marcados;
+  return marcados;
+}
+
+async function refreshBarraMonitores(): Promise<void> {
+  try {
+    barraMonitoresDisponiveis = await invoke<TaskbarMonitorInfo[]>("list_taskbar_monitors");
+    renderBarraMonitores();
+  } catch {
+    // Mantém a lista anterior em caso de erro.
+  }
+}
 
 function normGeminiGrupo(value: string | undefined): "gemini" | "terceiros" | "maior" {
   return value === "terceiros" || value === "maior" ? value : "gemini";
@@ -185,6 +270,10 @@ function fillForm(data: SettingsData): void {
   $<HTMLInputElement>("set-barraCor").value = barra.corFonte ?? "auto";
   $<HTMLSelectElement>("set-barraFormatoReset").value = barra.formatoReset === "exato" ? "exato" : "restante";
   $<HTMLSelectElement>("set-barraJanelas").value = normJanelas(barra.janelas);
+  barraMonitoresDisponiveis = data.barraMonitoresDisponiveis ?? [];
+  barraMonitoresSelecionados = [...(data.barraMonitores?.selecionados ?? [])];
+  $<HTMLSelectElement>("set-barraMonitoresModo").value = normBarraMonitoresModo(data.barraMonitores?.modo);
+  renderBarraMonitores();
   syncColorPicker();
 
   $<HTMLInputElement>("set-wdgClaude").checked = widget?.mostraClaude !== false;
@@ -298,11 +387,16 @@ function collect(): SaveSettings {
     lembrete24h: $<HTMLInputElement>("set-notif24h").checked,
     som: $<HTMLInputElement>("set-notifSom").checked,
   };
+  const barraMonitores: BarraMonitoresConfig = {
+    modo: normBarraMonitoresModo($<HTMLSelectElement>("set-barraMonitoresModo").value),
+    selecionados: readBarraMonitoresSelecionados(),
+  };
   return {
     config,
     autostart: $<HTMLInputElement>("set-autostart").checked,
     gemini,
     notificacoesResets,
+    barraMonitores,
   };
 }
 
@@ -1450,6 +1544,18 @@ export function initSettings(): void {
   $("set-barraCorPicker").addEventListener("input", () => {
     $<HTMLInputElement>("set-barraCor").value = $<HTMLInputElement>("set-barraCorPicker").value;
   });
+  $("set-barraMonitoresModo").addEventListener("change", () => {
+    const modo = normBarraMonitoresModo($<HTMLSelectElement>("set-barraMonitoresModo").value);
+    if (modo === "selecionados" && barraMonitoresSelecionados.length === 0) {
+      const principal = barraMonitoresDisponiveis.find((m) => m.principal) ?? barraMonitoresDisponiveis[0];
+      if (principal) barraMonitoresSelecionados = [principal.id];
+    }
+    renderBarraMonitores();
+  });
+  $("set-barraMonitoresLista").addEventListener("change", () => {
+    readBarraMonitoresSelecionados();
+  });
+  $("set-barraMonitoresAtualizar").addEventListener("click", () => void refreshBarraMonitores());
 
   $("set-wdgOpac").addEventListener("input", syncOpacLabel);
   $("set-wdgFundoPick").addEventListener("click", () => void pickBackground());
