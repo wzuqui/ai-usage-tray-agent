@@ -21,7 +21,10 @@ interface ModelTotals {
 }
 interface ProjStats {
   msgs: number;
+  /// Entrada + saída.
   tokens: number;
+  /// Cache lido + criado.
+  cache?: number;
 }
 /// Um balde do período: `date` = "AAAA-MM-DD" (por dia) ou "AAAA-MM-DDTHH" (por hora).
 interface DayStats {
@@ -50,7 +53,7 @@ interface Stats {
   /// Inícios de sessão por hora do dia (0–23, fuso local), no período.
   sessoesPorHora: number[];
   /// Totais dos últimos 30 dias (cards da tela Dashboards), independentes do período.
-  resumo30: { tokens: number; mensagens: number; sessoes: number; modelo: string | null };
+  resumo30: { tokens: number; cache?: number; mensagens: number; sessoes: number; modelo: string | null };
   importacao: Importacao;
   erro?: string | null;
   error?: string;
@@ -64,19 +67,35 @@ interface ModelTotal {
   name: string;
   in: number;
   out: number;
-  cache: number;
+  cacheRead: number;
+  cacheCreate: number;
   total: number;
 }
 interface ChartSeries {
   date: string;
-  rows: { name: string; color: string; val: number }[];
+  /// Linhas do tooltip; `det` = detalhamento (entrada/saída e cache) do modelo.
+  rows: { name: string; color: string; val: number; det?: string }[];
 }
+/// Um pedaço da barra empilhada: cor, opacidade (o cache usa tons mais claros
+/// da cor do modelo) e valor.
+interface Segmento {
+  cor: string;
+  opac: number;
+  val: number;
+}
+
+/// Opacidade de cada parte de um modelo no modo "Por modelo": entrada + saída
+/// sólida na base, cache criado e cache lido em tons mais claros por cima.
+const OPAC_IO = 1, OPAC_CRIADO = 0.62, OPAC_LIDO = 0.34;
 
 /// Resumo dos últimos 30 dias de um provedor, para os cards do topo da tela
 /// Dashboards. Respeita a conta escolhida na seção (o pedido ao backend já vem
 /// filtrado por ela), mas não o período: os cards comparam sempre 30 dias.
 export interface ResumoDashboard {
+  /// Entrada + saída.
   tokens: number;
+  /// Cache lido + criado.
+  cache: number;
   mensagens: number;
   sessoes: number;
   modelo: string | null;
@@ -125,8 +144,18 @@ const PALETTE = ["#4c8dff", "#e0816f", "#7fc99a", "#c9a0f0", "#e6c34a", "#5bd1d4
 
 const HORA_MS = 3_600_000;
 const DIA_MS = 24 * HORA_MS;
-/// Preferência "Incluir cache" do gráfico de modelos (vale para os três provedores).
+/// Preferências do gráfico da aba Modelos (valem para os três provedores):
+/// "Incluir cache" (padrão: sim) e o agrupamento ("modelo" ou "tipo").
 const CHAVE_CACHE = "dashboards.incluirCache";
+const CHAVE_AGRUPAR = "dashboards.agrupar";
+
+/// Tipos de token do modo "Por tipo", na ordem da pilha (de baixo para cima).
+const TIPOS: { chave: keyof ModelTotals; nome: string; cor: string; cache: boolean }[] = [
+  { chave: "in", nome: "Entrada", cor: "#4c8dff", cache: false },
+  { chave: "out", nome: "Saída", cor: "#7fc99a", cache: false },
+  { chave: "cacheCreate", nome: "Cache criado", cor: "#e6c34a", cache: true },
+  { chave: "cacheRead", nome: "Cache lido", cor: "#c9a0f0", cache: true },
+];
 
 /// Date → "AAAA-MM-DDTHH" (balde por hora, fuso local).
 const hkey = (d: Date): string => dkey(d) + "T" + String(d.getHours()).padStart(2, "0");
@@ -220,7 +249,8 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   let customTo = "";
   let customOpen = false; // popover de datas aberto (independe do range aplicado)
   let tab = "geral";
-  let incluirCache = localStorage.getItem(CHAVE_CACHE) === "1";
+  let incluirCache = localStorage.getItem(CHAVE_CACHE) !== "0";
+  let agrupar: "modelo" | "tipo" = localStorage.getItem(CHAVE_AGRUPAR) === "tipo" ? "tipo" : "modelo";
   let recarga: number | undefined;
   let CHART_SERIES: ChartSeries[] = [];
   let initialized = false;
@@ -270,7 +300,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     return Object.entries(totals)
       .map(([model, v]) => ({
         model, name: opts.friendlyModel(model), in: v.in, out: v.out,
-        cache: v.cacheRead + v.cacheCreate, total: tokensDe(v),
+        cacheRead: v.cacheRead, cacheCreate: v.cacheCreate, total: tokensDe(v),
       }))
       .sort((a, b) => b.total - a.total);
   }
@@ -279,6 +309,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     // Os cards contam entrada + saída (sem cache), como os cards do topo.
     const models = modelTotals(days).map((m) => ({ ...m, total: m.in + m.out })).sort((a, b) => b.total - a.total);
     const totalTokens = models.reduce((s, m) => s + m.total, 0);
+    const totalCache = models.reduce((s, m) => s + m.cacheRead + m.cacheCreate, 0);
     const diarios = porDia(days);
     const activeDays = diarios.filter((d) => d.msgs > 0 || d.sessions > 0).length;
     const st = streaks(diarios);
@@ -288,7 +319,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     const cards: [string, string][] = [
       ["Sessões", int(DATA!.sessoes ?? 0)],
       ["Mensagens", int(days.reduce((s, d) => s + d.msgs, 0))],
-      ["Total de tokens", abbr(totalTokens)],
+      ["Total de tokens", abbr(totalTokens) + (totalCache ? ' <span class="sub">+ ' + abbr(totalCache) + " de cache</span>" : "")],
       ["Dias ativos", int(activeDays)],
       ["Sequência atual", st.current + "d"],
       ["Maior sequência", st.longest + "d"],
@@ -331,6 +362,27 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   function renderChart(days: DayStats[]): void {
     const models = modelTotals(days);
     const color = new Map(models.map((m, i) => [m.model, PALETTE[i % PALETTE.length]]));
+    const tipos = TIPOS.filter((t) => incluirCache || !t.cache);
+    /// Pedaços da barra de um balde, de baixo para cima. "Por modelo": o modelo
+    /// que mais gastou fica na base; cada modelo é entrada + saída (sólido) e,
+    /// com o cache, cache criado e cache lido em tons mais claros da mesma cor.
+    const segmentos = (ms: Record<string, ModelTotals>): Segmento[] => {
+      if (agrupar === "tipo") {
+        return tipos.map((t) => ({ cor: t.cor, opac: 1, val: Object.values(ms).reduce((s, v) => s + v[t.chave], 0) }));
+      }
+      const out: Segmento[] = [];
+      for (const m of models) {
+        const v = ms[m.model];
+        if (!v) continue;
+        const cor = color.get(m.model) ?? "#6e7681";
+        out.push({ cor, opac: OPAC_IO, val: v.in + v.out });
+        if (incluirCache) {
+          out.push({ cor, opac: OPAC_CRIADO, val: v.cacheCreate });
+          out.push({ cor, opac: OPAC_LIDO, val: v.cacheRead });
+        }
+      }
+      return out;
+    };
     // Largura do viewBox = largura real do contêiner (a aba já está visível neste
     // ponto), com altura fixa: o gráfico não cresce junto com a janela e a seção
     // mantém a altura fixa da tela Dashboards (ver .dash-sec no CSS).
@@ -360,20 +412,29 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     }
     if (!series.length) series.push({ date: porHora ? hkey(fim) : dkey(fim), models: {} });
     const dayTotal = (s: { models: Record<string, ModelTotals> }) =>
-      Object.values(s.models).reduce((t, v) => t + tokensDe(v), 0);
+      segmentos(s.models).reduce((t, g) => t + g.val, 0);
     const maxY = Math.max(1, ...series.map(dayTotal));
     const innerW = W - padL - 8;
     const step = innerW / series.length;
     const bw = Math.max(2, Math.min(22, step - 3));
     let axis = "", bars = "", bands = "";
 
-    CHART_SERIES = series.map((s) => ({
-      date: s.date,
-      rows: Object.entries(s.models)
-        .map(([m, v]) => ({ name: opts.friendlyModel(m), color: color.get(m) ?? "#6e7681", val: tokensDe(v) }))
+    CHART_SERIES = series.map((s) => {
+      if (agrupar === "tipo") {
+        const g = segmentos(s.models);
+        return { date: s.date, rows: tipos.map((t, i) => ({ name: t.nome, color: t.cor, val: g[i].val })).filter((r) => r.val > 0) };
+      }
+      const rows = Object.entries(s.models)
+        .map(([m, v]) => ({
+          name: opts.friendlyModel(m),
+          color: color.get(m) ?? "#6e7681",
+          val: tokensDe(v),
+          det: abbr(v.in) + " in · " + abbr(v.out) + " out · " + abbr(v.cacheRead) + " cache lido · " + abbr(v.cacheCreate) + " cache criado",
+        }))
         .filter((r) => r.val > 0)
-        .sort((a, b) => b.val - a.val),
-    }));
+        .sort((a, b) => b.val - a.val);
+      return { date: s.date, rows };
+    });
 
     // eixo Y (4 ticks)
     for (let t = 1; t <= 4; t++) {
@@ -385,15 +446,12 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     series.forEach((s, i) => {
       let y = H - padB;
       const x = padL + i * step + (step - bw) / 2;
-      const order = (m: string) => { const idx = models.findIndex((mm) => mm.model === m); return idx < 0 ? 99 : idx; };
-      // base da pilha = modelo com mais tokens no range (igual ao app)
-      const entries = Object.entries(s.models).sort((a, b) => order(a[0]) - order(b[0]));
-      for (const [m, v] of entries) {
-        const val = tokensDe(v);
-        if (!val) continue;
-        const h = (val / maxY) * (H - padB - padT);
+      for (const g of segmentos(s.models)) {
+        if (!g.val) continue;
+        const h = (g.val / maxY) * (H - padB - padT);
         y -= h;
-        bars += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" rx="1.5" fill="' + (color.get(m) ?? "#6e7681") + '"/>';
+        bars += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" rx="1.5" fill="' + g.cor + '"' +
+          (g.opac < 1 ? ' fill-opacity="' + g.opac + '"' : "") + "/>";
       }
       if (dayTotal(s) > 0) {
         bands += '<rect class="band" data-i="' + i + '" x="' + (padL + i * step) + '" y="' + padT +
@@ -429,20 +487,36 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       hl.setAttribute("visibility", "visible");
       tip.innerHTML = '<div class="th">' + bucketLabel(s.date) + "</div>" +
         s.rows.map((r) => '<div class="tr"><span class="dot" style="background:' + r.color + '"></span>' +
-          escapeHtml(r.name) + "<b>" + abbr(r.val) + "</b></div>").join("");
+          escapeHtml(r.name) + "<b>" + abbr(r.val) + "</b></div>" +
+          (r.det ? '<div class="tr-det">' + r.det + "</div>" : "")).join("");
       tip.classList.remove("hide");
       placeFixed(tip, e.clientX, e.clientY);
     });
     svg.addEventListener("mouseleave", () => { tip.classList.add("hide"); hl.setAttribute("visibility", "hidden"); });
 
-    const grand = models.reduce((s, m) => s + m.total, 0) || 1;
-    el("legend").innerHTML = models.map((m, i) =>
-      '<div class="lrow"><div class="dot" style="background:' + PALETTE[i % PALETTE.length] + '"></div>' +
-      "<div>" + escapeHtml(m.name) + "</div>" +
-      '<div class="io">' + abbr(m.in) + " in · " + abbr(m.out) + " out" +
-      (incluirCache ? " · " + abbr(m.cache) + " cache" : "") + "</div>" +
-      '<div class="pct">' + ((m.total / grand) * 100).toFixed(1) + "%</div></div>"
-    ).join("");
+    const linha = (cor: string, nome: string, detalhe: string, pct: number) =>
+      '<div class="lrow"><div class="dot" style="background:' + cor + '"></div>' +
+      "<div>" + escapeHtml(nome) + "</div>" +
+      '<div class="io">' + detalhe + "</div>" +
+      '<div class="pct">' + (pct * 100).toFixed(1) + "%</div></div>";
+    if (agrupar === "tipo") {
+      const tot = Object.fromEntries(tipos.map((t) => [t.chave, models.reduce((s, m) => s + m[t.chave], 0)]));
+      const grand = Object.values(tot).reduce((a, b) => a + b, 0) || 1;
+      el("legend").innerHTML = tipos.map((t) => linha(t.cor, t.nome, abbr(tot[t.chave]), tot[t.chave] / grand)).join("");
+    } else {
+      // A legenda mostra sempre o cache (lido e criado), mesmo fora da soma.
+      const grand = models.reduce((s, m) => s + m.total, 0) || 1;
+      const chave = incluirCache
+        ? '<div class="legend-tons"><span><i style="opacity:' + OPAC_IO + '"></i>Entrada + saída</span>' +
+          '<span><i style="opacity:' + OPAC_CRIADO + '"></i>Cache criado</span>' +
+          '<span><i style="opacity:' + OPAC_LIDO + '"></i>Cache lido</span></div>'
+        : "";
+      el("legend").innerHTML = chave + models.map((m) => linha(
+        color.get(m.model) ?? "#6e7681", m.name,
+        abbr(m.in) + " in · " + abbr(m.out) + " out · " + abbr(m.cacheRead) + " cache lido · " + abbr(m.cacheCreate) + " cache criado",
+        m.total / grand,
+      )).join("");
+    }
   }
 
   function setCustomOpen(open: boolean): void {
@@ -465,13 +539,16 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   function renderProjects(days: DayStats[]): void {
     const totals: Record<string, ProjStats> = {};
     for (const d of days) for (const [name, v] of Object.entries(d.projects ?? {})) {
-      const acc = (totals[name] ??= { msgs: 0, tokens: 0 });
-      acc.msgs += v.msgs; acc.tokens += v.tokens;
+      const acc = (totals[name] ??= { msgs: 0, tokens: 0, cache: 0 });
+      acc.msgs += v.msgs; acc.tokens += v.tokens; acc.cache = (acc.cache ?? 0) + (v.cache ?? 0);
     }
-    const rows = Object.entries(totals).sort((a, b) => b[1].tokens - a[1].tokens);
-    const max = Math.max(1, ...rows.map((r) => r[1].tokens));
+    // Ordena e dimensiona a barra pelo que o gráfico mostra (com ou sem cache).
+    const peso = (v: ProjStats) => v.tokens + (incluirCache ? v.cache ?? 0 : 0);
+    const rows = Object.entries(totals).sort((a, b) => peso(b[1]) - peso(a[1]));
+    const max = Math.max(1, ...rows.map((r) => peso(r[1])));
     el("proj-rank").innerHTML = rows.length
-      ? rows.map(([name, v], i) => rankRow(name, v.tokens, max, i, abbr(v.tokens) + " · " + int(v.msgs) + " msgs")).join("")
+      ? rows.map(([name, v], i) => rankRow(name, peso(v), max, i,
+        abbr(v.tokens) + (v.cache ? " + " + abbr(v.cache) + " cache" : "") + " · " + int(v.msgs) + " msgs")).join("")
       : emptyHtml;
   }
 
@@ -506,6 +583,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     const r = dados.resumo30;
     return {
       tokens: r?.tokens ?? 0,
+      cache: r?.cache ?? 0,
       mensagens: r?.mensagens ?? 0,
       sessoes: r?.sessoes ?? 0,
       modelo: r?.modelo ? opts.friendlyModel(r.modelo) : null,
@@ -646,13 +724,22 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       if (e.key === "Escape" && customOpen) setCustomOpen(false);
     });
 
-    const cacheBox = el("cache-toggle") as HTMLInputElement;
-    cacheBox.checked = incluirCache;
-    cacheBox.onchange = () => {
-      incluirCache = cacheBox.checked;
-      localStorage.setItem(CHAVE_CACHE, incluirCache ? "1" : "0");
+    // Opções do gráfico (Por modelo / Por tipo; Com cache / Sem cache).
+    const botoesOpcao = document.querySelectorAll<HTMLButtonElement>("#" + opts.secId + " .dash-grafico-opcoes button");
+    const marcaOpcoes = () => botoesOpcao.forEach((b) => b.classList.toggle("on",
+      b.dataset.g ? b.dataset.g === agrupar : (b.dataset.c === "sim") === incluirCache));
+    marcaOpcoes();
+    botoesOpcao.forEach((b) => (b.onclick = () => {
+      if (b.dataset.g) {
+        agrupar = b.dataset.g === "tipo" ? "tipo" : "modelo";
+        localStorage.setItem(CHAVE_AGRUPAR, agrupar);
+      } else {
+        incluirCache = b.dataset.c === "sim";
+        localStorage.setItem(CHAVE_CACHE, incluirCache ? "1" : "0");
+      }
+      marcaOpcoes();
       render();
-    };
+    }));
 
     const heat = el("heat");
     const pill = byId("pill");

@@ -96,6 +96,7 @@ function renderCards(): void {
       corpo = head + (chip ? '<span class="dashs-chip">' + escapeHtml(chip) + "</span>" : "") + "</span>" +
         '<span class="dashs-card-val"><span class="dashs-card-num">' + abbr(r.tokens) + "</span>" +
         '<span class="dashs-card-sub">tokens · ' + pct.toFixed(1) + "% do total</span></span>" +
+        (r.cache ? '<span class="dashs-card-sub">+ ' + abbr(r.cache) + " de cache (lido e criado)</span>" : "") +
         '<span class="dashs-barra"><span style="width:' + pct.toFixed(1) + '%"></span></span>' +
         '<span class="dashs-card-sub">' + int(r.mensagens) + " mensagens · " + int(r.sessoes) + " sessões" +
         (r.modelo ? " · top: " + escapeHtml(r.modelo) : "") + "</span>";

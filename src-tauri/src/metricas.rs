@@ -441,9 +441,12 @@ impl Metricas {
                                 "cache_escrita" => m.cache_escrita += n,
                                 _ => {}
                             }
-                            if !projeto.is_empty() && matches!(rotulo("tipo"), "entrada" | "saida")
-                            {
-                                b.projetos.entry(projeto.to_string()).or_default().1 += n;
+                            if !projeto.is_empty() {
+                                let acc = b.projetos.entry(projeto.to_string()).or_default();
+                                match rotulo("tipo") {
+                                    "entrada" | "saida" => acc.1 += n,
+                                    _ => acc.2 += n,
+                                }
                             }
                         }
                         M_MSGS => {
@@ -490,8 +493,8 @@ struct Balde {
     sessoes: u64,
     modelos: BTreeMap<String, Tokens4>,
     tools_por_nome: BTreeMap<String, u64>,
-    /// projeto -> (mensagens, tokens entrada+saida)
-    projetos: BTreeMap<String, (u64, u64)>,
+    /// projeto -> (mensagens, tokens entrada+saida, tokens de cache)
+    projetos: BTreeMap<String, (u64, u64, u64)>,
 }
 
 #[derive(Debug, Default)]
@@ -520,7 +523,9 @@ impl Agregado {
                 let projetos: serde_json::Map<String, Value> = b
                     .projetos
                     .iter()
-                    .map(|(p, (msgs, tokens))| (p.clone(), json!({ "msgs": msgs, "tokens": tokens })))
+                    .map(|(p, (msgs, tokens, cache))| {
+                        (p.clone(), json!({ "msgs": msgs, "tokens": tokens, "cache": cache }))
+                    })
                     .collect();
                 json!({
                     "date": chave,
@@ -540,10 +545,12 @@ impl Agregado {
     fn resumo(&self) -> Value {
         let mut modelos: HashMap<&str, u64> = HashMap::new();
         let mut mensagens = 0;
+        let mut cache = 0;
         for b in self.dias.values() {
             mensagens += b.msgs;
             for (m, t) in &b.modelos {
                 *modelos.entry(m.as_str()).or_default() += t.entrada + t.saida;
+                cache += t.cache_leitura + t.cache_escrita;
             }
         }
         let tokens: u64 = modelos.values().sum();
@@ -551,7 +558,7 @@ impl Agregado {
             .iter()
             .max_by_key(|(_, v)| **v)
             .map(|(m, _)| m.to_string());
-        json!({ "tokens": tokens, "mensagens": mensagens, "sessoes": self.sessoes, "modelo": modelo })
+        json!({ "tokens": tokens, "cache": cache, "mensagens": mensagens, "sessoes": self.sessoes, "modelo": modelo })
     }
 }
 

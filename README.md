@@ -377,8 +377,12 @@ o Claude Code apaga os transcripts antigos. Retenção em Configurações → **
 - **Visão Geral**: cards de resumo (sessões, mensagens, tokens, dias ativos,
   sequência atual, maior sequência, horário de pico e modelo favorito) e heatmap.
 - **Modelos**: gráfico empilhado de tokens por dia (ou por hora, em períodos de
-  até 2 dias) e por modelo, com legenda (`in · out` e %). **Incluir cache** soma os
-  tokens de cache (lido e criado); a escolha fica no `localStorage`.
+  até 2 dias). **Por modelo**: cada modelo é entrada + saída (cor sólida) e, **com
+  cache** (padrão), cache criado e cache lido em tons mais claros da mesma cor.
+  **Por tipo**: entrada, saída, cache criado e cache lido em cores próprias. A
+  legenda e o tooltip detalham os quatro tipos; as escolhas ficam no `localStorage`.
+  O cache também aparece no card "Total de tokens", no ranking de Projetos e nos
+  cards do topo.
 - **Ferramentas**: ranking das ferramentas mais usadas no período.
 - **Projetos**: tokens e mensagens por projeto. O projeto é o nome da pasta onde a
   sessão **começou** (entrar numa subpasta no meio dela não cria outro projeto).
