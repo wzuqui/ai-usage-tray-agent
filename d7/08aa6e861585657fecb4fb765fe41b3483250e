@@ -1,0 +1,35 @@
+CHANGELOG.md
+  s_b4b1d8810b9137::t_ed117e59d40fa2 32-37
+README.md
+  s_b4b1d8810b9137::t_78034a3aeeb1bb 165-211,388-390,964
+index.html
+  s_b4b1d8810b9137::t_dc42875053b808 269-273,315-319
+src-tauri/src/codex_auth.rs
+  s_b4b1d8810b9137::t_ad5ac22282bfcd 437-446
+src-tauri/src/contas.rs
+  s_b4b1d8810b9137::t_f35a03ceade65d 44,371-375,606-610,744-751
+src-tauri/src/lib.rs
+  s_b4b1d8810b9137::t_029d8b9d14334e 25,815,1490,1575-1590,2465-2467,3841-4027
+src-tauri/src/tokens_projeto.rs
+  s_b4b1d8810b9137::t_f20ffddcb3e570 1-1049
+src/envio.ts
+  s_b4b1d8810b9137::t_7293f6d9825bc5 31-39,101,115-140
+src/settings.ts
+  s_b4b1d8810b9137::t_75bcdae886e37b 549,553,563-564,581-600,1613-1620,1639-1644
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d708aa6e861585657fecb4fb765fe41b3483250e",
+  "prompts": {},
+  "sessions": {
+    "s_b4b1d8810b9137": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b984663e-a8f0-4cad-8990-650d5bd11baa",
+        "model": "unknown"
+      },
+      "human_author": "Willian Luis Zuqui <willianluiszuqui@gmail.com>"
+    }
+  }
+}
