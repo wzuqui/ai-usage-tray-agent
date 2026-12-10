@@ -11,7 +11,7 @@ O projeto foi feito com:
 ## O que ele faz
 
 - Inicia no tray sem abrir janela principal para o usuário
-- Tem uma janela nativa (webview) com **Uso atual**, **Resets**, **Envio de dados**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**, **Configurações** e **Sobre** (versão, atualização e novidades)
+- Tem uma janela nativa (webview) com **Uso atual**, **Dashboards** (Claude, Codex e Gemini numa tela só), **Resets**, **Envio de dados**, **Configurações** e **Sobre** (versão, atualização e novidades)
 - Coleta uso do Codex, do Claude e do Gemini (via Antigravity CLI `agy`) em intervalo configurável
 - Aceita **até duas contas por provedor** (ex.: trabalho e pessoal), cada uma com
   seu apelido
@@ -32,7 +32,7 @@ Funcional, com:
 - Coleta real do Claude com login pelo navegador (captura a sessão da claude.ai)
 - Coleta real do Gemini (Google AI Pro/Ultra) via Antigravity CLI (`agy usage --json`)
 - Envio para Loki sem `tenant` e sem `basic auth`
-- Janela do app com **Uso atual**, **Resets**, **Envio de dados**, **Dashboard Claude**, **Dashboard Codex**, **Dashboard Gemini**,
+- Janela do app com **Uso atual**, **Dashboards**, **Resets**, **Envio de dados**,
   **Configurações** (com abas e **auto-save**) e **Sobre** (versão, atualização e novidades)
 - Widget na barra de tarefas (Windows) e **widget flutuante na área de trabalho**
 - Empacotamento pronto:
@@ -226,7 +226,7 @@ Itens do menu:
 > itens do tray; são editadas nas **Configurações** do app (abas Barra de
 > tarefas e Geral).
 
-## Janela do app (Uso atual, Resets, Envio de dados, Dashboard Claude, Dashboard Codex, Dashboard Gemini, Configurações e Sobre)
+## Janela do app (Uso atual, Dashboards, Resets, Envio de dados, Configurações e Sobre)
 
 A interface é uma janela nativa (webview do Tauri), aberta pelo clique esquerdo
 no tray ou pelo item **Abrir**. Não usa navegador nem servidor HTTP local: o
@@ -324,6 +324,17 @@ Os dados vêm do comando `get_usage` (lê o mesmo snapshot do tray/barra, sem re
 Visão **somente leitura** dos resets bônus (*banked / promocionais*) disponíveis nas contas conectadas (hoje coletados do Codex em `chatgpt.com/backend-api/wham/rate-limit-reset-credits`, com estrutura pronta para novos provedores). Exibe apenas provedores e contas que possuem resets ativos, ordenados pelo vencimento mais próximo, com contagem regressiva ao vivo e destaque visual quando próximo de expirar; o item **Resets** na barra lateral mostra um badge numérico enquanto houver resets disponíveis. Os dados vêm do comando `get_resets` (cache em memória, sem rede).
 
 ### Dashboards (Claude, Codex e Gemini)
+
+Uma tela só, **Dashboards**, reúne os três provedores:
+
+- **Cards no topo**, um por provedor: tokens dos **últimos 30 dias**, % do total
+  somado, barra com essa fatia, mensagens, sessões e modelo mais usado (e a conta
+  escolhida na seção, ou quantas contas há). O cabeçalho mostra o total somado.
+  Clicar num card leva até a seção do provedor.
+- **Uma seção por provedor** (Claude, Codex, Gemini), cada uma com o dashboard
+  completo, com abas, período e seletor de conta **próprios**. Cada seção pode ser
+  **recolhida** (vira uma linha com o total de 30 dias); a escolha fica salva no
+  `localStorage`.
 
 Os três dashboards têm a **mesma estrutura** e leem os arquivos locais dos CLIs, ou
 seja, mostram o uso **desta máquina**, em tokens:
@@ -520,7 +531,7 @@ Requisitos e detalhes:
   zero — ele aparece no uso que o próprio app exibe.
 - O Claude Code grava um transcript a cada execução. Como esses "Oi" não são
   conversa de verdade, o app **apaga o transcript logo depois** — eles não poluem o
-  histórico do CLI (`claude --resume`) nem a **Dashboard Claude**. Em troca, o uso
+  histórico do CLI (`claude --resume`) nem os **Dashboards**. Em troca, o uso
   desses disparos não é contabilizado no dashboard (que lê justamente esses
   arquivos), embora continue aparecendo no **Uso atual**, que vem do servidor.
 - A limpeza é conservadora: o CLI roda num diretório dedicado
@@ -732,8 +743,8 @@ externo), ligado pela aba **Servidor** das Configurações (ou por `servidor` no
 - **Mesma interface**: o servidor entrega a **mesma SPA** da janela nativa; o
   frontend detecta que está no navegador e troca o IPC do Tauri por `fetch`
   (`src/ipc.ts`).
-- **Somente leitura**: expõe apenas **Uso atual**, **Resets**, **Dashboard Claude**,
-  **Dashboard Codex** e **Dashboard Gemini**. As telas de **Envio** e **Configurações** e as credenciais
+- **Somente leitura**: expõe apenas **Uso atual**, **Resets** e **Dashboards**
+  (Claude, Codex e Gemini). As telas de **Envio** e **Configurações** e as credenciais
   (cookie do Claude, token do Codex) **não** ficam acessíveis — o backend recusa
   qualquer comando fora dessa lista.
 - **Acesso por PIN**: ao abrir, o navegador pede um **PIN** (tela de login →
@@ -915,6 +926,7 @@ src/
   usage.ts            # tela "Uso atual" (consome get_usage; rebusca sozinha, sem botão manual)
   usage-sim.ts        # so' no `tauri dev`: cenarios simulados de contas para avaliar o layout do "Uso atual"
   usage-format.ts     # helpers de formatacao/icones compartilhados (uso, reset, cores)
+  dashboards.ts       # tela "Dashboards": cards de resumo dos 3 provedores + uma secao (recolhivel) por provedor
   dashboard.ts        # dashboard de uso do Claude Code e fabrica compartilhada dos dashboards locais (get_stats)
   codex-dashboard.ts  # dashboard de uso local do Codex CLI (consome get_codex_local_stats)
   conta-select.ts     # seletor de conta dos dashboards ("Todas as contas" + cada conta)

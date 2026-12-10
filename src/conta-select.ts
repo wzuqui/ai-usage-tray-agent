@@ -16,7 +16,7 @@ export const TODAS = "";
 const CHECK_SVG = '<svg class="conta-op-check" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">' +
   '<path d="M2.5 6.3 5 8.7 9.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const rotuloConta = (c: ContaOpcao): string => c.apelido ?? c.email ?? "Conta sem e-mail";
+export const rotuloConta = (c: ContaOpcao): string => c.apelido ?? c.email ?? "Conta sem e-mail";
 
 export interface SeletorConta {
   /// Redesenha com as contas da resposta e a conta usada (`null` = todas).

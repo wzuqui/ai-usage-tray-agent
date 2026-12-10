@@ -14,7 +14,8 @@ function friendlyGemini(model: string): string {
 
 const geminiDashboard = createLocalDashboard({
   prefix: "gemini-",
-  viewId: "view-gemini-dashboard",
+  prov: "gemini",
+  secId: "dash-gemini",
   cmd: "get_gemini_stats",
   contas: false,
   emptyNote: "Sem dados no período (esta visão usa os transcripts locais do agy).",
