@@ -794,7 +794,10 @@ pub fn definir_envio_tokens_projeto(config_dir: &Path, enviar: bool) -> Result<(
 }
 
 /// Grava os ajustes do historico de uso em `contas.json`.
-pub fn definir_historico(config_dir: &Path, mut ajustes: HistoricoConfig) -> Result<HistoricoConfig, String> {
+pub fn definir_historico(
+    config_dir: &Path,
+    mut ajustes: HistoricoConfig,
+) -> Result<HistoricoConfig, String> {
     let _trava = trava();
     let mut prefs = ler_prefs_sem_trava(config_dir);
     ajustes.normalizar();

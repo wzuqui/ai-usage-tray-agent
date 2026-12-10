@@ -866,9 +866,11 @@ pub fn run() {
                 resets: resets::EstadoResets::default(),
                 historico: historico::Historico::novo(paths.config_dir.join("historico")),
             });
-            shared
-                .historico
-                .configurar(contas::ler_prefs(&paths.config_dir).historico().retencao_dias);
+            shared.historico.configurar(
+                contas::ler_prefs(&paths.config_dir)
+                    .historico()
+                    .retencao_dias,
+            );
 
             app.manage(paths.clone());
             app.manage(shared.clone());
@@ -1580,7 +1582,11 @@ fn set_usage_chart(
 /// Resposta: `{ contas: { <chave>: { session: [...], weekly: [...] } }, sessao:
 /// { de, ate }, semanal: { de, ate } }` — os pontos no formato de
 /// `historico::Historico::serie`.
-pub(crate) fn usage_history_value(paths: &RuntimePaths, shared: &Arc<SharedState>, args: &Value) -> Value {
+pub(crate) fn usage_history_value(
+    paths: &RuntimePaths,
+    shared: &Arc<SharedState>,
+    args: &Value,
+) -> Value {
     let config = read_config(paths);
     let prefs = contas::ler_prefs(&paths.config_dir);
     let entradas = entradas_de_uso(&config, &paths.config_dir, &prefs);
@@ -1663,7 +1669,10 @@ fn set_historico(
 ) -> Result<Value, String> {
     let gravado = contas::definir_historico(
         &paths.config_dir,
-        contas::HistoricoConfig { gravar, retencao_dias },
+        contas::HistoricoConfig {
+            gravar,
+            retencao_dias,
+        },
     )?;
     shared.historico.configurar(gravado.retencao_dias);
     Ok(historico_value(paths.inner(), shared.inner()))
@@ -1671,7 +1680,10 @@ fn set_historico(
 
 /// Apaga todo o historico de uso guardado em disco.
 #[tauri::command]
-fn limpar_historico(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedState>>) -> Result<Value, String> {
+fn limpar_historico(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+) -> Result<Value, String> {
     shared.historico.apagar_tudo()?;
     Ok(historico_value(paths.inner(), shared.inner()))
 }

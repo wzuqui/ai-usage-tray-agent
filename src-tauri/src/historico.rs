@@ -173,7 +173,14 @@ impl Historico {
                 } else {
                     agora
                 };
-                estado.ultimos.insert(chave, Ultimo { valor, gravado_em, visto_em: agora });
+                estado.ultimos.insert(
+                    chave,
+                    Ultimo {
+                        valor,
+                        gravado_em,
+                        visto_em: agora,
+                    },
+                );
             }
         }
         drop(estado);
@@ -188,7 +195,15 @@ impl Historico {
     /// `pontos` pontos. `vao_ms`: distancia entre dois pontos a partir da qual o
     /// grafico deve "quebrar" a linha (app fechado/sem coleta). Formato:
     /// `[{ "t": <iso>, "pct": <num|null> }, ...]` — `pct: null` marca a quebra.
-    pub fn serie(&self, conta: &str, janela: Janela, de: i64, ate: i64, pontos: usize, vao_ms: i64) -> Vec<Value> {
+    pub fn serie(
+        &self,
+        conta: &str,
+        janela: Janela,
+        de: i64,
+        ate: i64,
+        pontos: usize,
+        vao_ms: i64,
+    ) -> Vec<Value> {
         let (storage, retencao, ultimo) = {
             let estado = self.lock();
             let Some(storage) = estado.storage.clone() else {
@@ -209,7 +224,8 @@ impl Historico {
         // anterior pode estar ate' um batimento atras).
         let olhar_antes = vao_ms.max(BATIMENTO_MS);
         let labels = labels(conta, janela);
-        let brutos = match storage.select(METRICA, &labels, de - olhar_antes, ate.saturating_add(1)) {
+        let brutos = match storage.select(METRICA, &labels, de - olhar_antes, ate.saturating_add(1))
+        {
             Ok(pontos) => pontos,
             Err(_) => return Vec::new(),
         };
@@ -299,7 +315,13 @@ fn pontos_a_gravar(anterior: Option<Ultimo>, agora: i64, valor: f64) -> Vec<(i64
 /// `[de, ate]`, guardando o minimo e o maximo de cada faixa (na ordem em que
 /// ocorrem) para nao sumir com picos nem com a queda do reset. O ponto vigente
 /// antes de `de` entra preso em `de`. Vaos maiores que `vao_ms` viram `None`.
-fn reduzir(serie: &[(i64, f64)], de: i64, ate: i64, pontos: usize, vao_ms: i64) -> Vec<(i64, Option<f64>)> {
+fn reduzir(
+    serie: &[(i64, f64)],
+    de: i64,
+    ate: i64,
+    pontos: usize,
+    vao_ms: i64,
+) -> Vec<(i64, Option<f64>)> {
     // Valor vigente no inicio: o ultimo ponto antes de `de`, se perto o bastante.
     let mut dentro: Vec<(i64, f64)> = Vec::new();
     if let Some(&(t, v)) = serie.iter().rev().find(|(t, _)| *t < de) {
@@ -361,7 +383,8 @@ fn reduzir(serie: &[(i64, f64)], de: i64, ate: i64, pontos: usize, vao_ms: i64) 
 
 /// Abre (ou cria) o banco na pasta, conferindo/migrando a versao do formato.
 fn abrir(dir: &Path, retencao_dias: u32) -> Result<Arc<dyn Storage>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("falha ao criar a pasta do histórico: {e}"))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("falha ao criar a pasta do histórico: {e}"))?;
     let arquivo = dir.join(ARQUIVO_VERSAO);
     let versao = ler_versao(&arquivo);
     match versao {
@@ -372,7 +395,11 @@ fn abrir(dir: &Path, retencao_dias: u32) -> Result<Arc<dyn Storage>, String> {
         }
         _ => {}
     }
-    let dias = if retencao_dias == 0 { SEM_LIMITE_DIAS } else { u64::from(retencao_dias) };
+    let dias = if retencao_dias == 0 {
+        SEM_LIMITE_DIAS
+    } else {
+        u64::from(retencao_dias)
+    };
     let storage = StorageBuilder::new()
         .with_data_path(dir)
         .with_timestamp_precision(TimestampPrecision::Milliseconds)
@@ -417,7 +444,10 @@ fn migrar(_storage: &Arc<dyn Storage>, de: u32) -> Result<(), String> {
 }
 
 fn labels(conta: &str, janela: Janela) -> Vec<Label> {
-    vec![Label::new("conta", conta), Label::new("janela", janela.label())]
+    vec![
+        Label::new("conta", conta),
+        Label::new("janela", janela.label()),
+    ]
 }
 
 fn linha(conta: &str, janela: Janela, t: i64, v: f64) -> Row {
@@ -458,30 +488,54 @@ mod tests {
         dir
     }
 
-    fn valores(conta: &str, sessao: f64, semanal: f64) -> BTreeMap<String, (Option<f64>, Option<f64>)> {
+    fn valores(
+        conta: &str,
+        sessao: f64,
+        semanal: f64,
+    ) -> BTreeMap<String, (Option<f64>, Option<f64>)> {
         BTreeMap::from([(conta.to_string(), (Some(sessao), Some(semanal)))])
     }
 
     #[test]
     fn grava_so_mudancas_e_batimento() {
-        let u = |valor, gravado_em, visto_em| Some(Ultimo { valor, gravado_em, visto_em });
+        let u = |valor, gravado_em, visto_em| {
+            Some(Ultimo {
+                valor,
+                gravado_em,
+                visto_em,
+            })
+        };
         assert_eq!(pontos_a_gravar(None, 100, 5.0), vec![(100, 5.0)]);
         // Mesmo valor, antes do batimento: nada.
         assert!(pontos_a_gravar(u(5.0, 100, 200), 300, 5.0).is_empty());
         // Mesmo valor, venceu o batimento: grava.
-        assert_eq!(pontos_a_gravar(u(5.0, 0, 200), BATIMENTO_MS, 5.0), vec![(BATIMENTO_MS, 5.0)]);
+        assert_eq!(
+            pontos_a_gravar(u(5.0, 0, 200), BATIMENTO_MS, 5.0),
+            vec![(BATIMENTO_MS, 5.0)]
+        );
         // Mudou: grava o degrau (valor anterior no ultimo "visto") e o novo.
-        assert_eq!(pontos_a_gravar(u(5.0, 100, 200), 300, 7.0), vec![(200, 5.0), (300, 7.0)]);
+        assert_eq!(
+            pontos_a_gravar(u(5.0, 100, 200), 300, 7.0),
+            vec![(200, 5.0), (300, 7.0)]
+        );
         // Mudou logo apos gravar: sem degrau repetido.
-        assert_eq!(pontos_a_gravar(u(5.0, 200, 200), 300, 7.0), vec![(300, 7.0)]);
+        assert_eq!(
+            pontos_a_gravar(u(5.0, 200, 200), 300, 7.0),
+            vec![(300, 7.0)]
+        );
     }
 
     #[test]
     fn reduz_preservando_picos_e_quebrando_vaos() {
-        let serie: Vec<(i64, f64)> = (0..1000).map(|i| (i * 10, if i == 500 { 99.0 } else { 1.0 })).collect();
+        let serie: Vec<(i64, f64)> = (0..1000)
+            .map(|i| (i * 10, if i == 500 { 99.0 } else { 1.0 }))
+            .collect();
         let r = reduzir(&serie, 0, 9990, 20, 1000);
         assert!(r.len() <= 4 * 10 + 2);
-        assert!(r.iter().any(|(_, v)| *v == Some(99.0)), "o pico precisa sobreviver");
+        assert!(
+            r.iter().any(|(_, v)| *v == Some(99.0)),
+            "o pico precisa sobreviver"
+        );
         // Um vao grande vira quebra (None).
         let com_vao = vec![(0, 1.0), (10, 1.0), (5000, 2.0), (5010, 2.0)];
         let r = reduzir(&com_vao, 0, 6000, 200, 100);
@@ -502,13 +556,30 @@ mod tests {
         }
         let h = Historico::novo(dir.clone());
         h.configurar(365);
-        let s = h.serie("claude:a", Janela::Sessao, agora - 3_600_000, agora + 1, 100, BATIMENTO_MS * 3);
+        let s = h.serie(
+            "claude:a",
+            Janela::Sessao,
+            agora - 3_600_000,
+            agora + 1,
+            100,
+            BATIMENTO_MS * 3,
+        );
         let valores_lidos: Vec<f64> = s.iter().filter_map(|p| p["pct"].as_f64()).collect();
-        assert!(valores_lidos.contains(&10.0) && valores_lidos.contains(&12.0), "{s:?}");
+        assert!(
+            valores_lidos.contains(&10.0) && valores_lidos.contains(&12.0),
+            "{s:?}"
+        );
         assert_eq!(ler_versao(&dir.join(ARQUIVO_VERSAO)), Some(VERSAO_FORMATO));
 
         h.apagar_conta("claude:a");
-        let s = h.serie("claude:a", Janela::Sessao, agora - 3_600_000, agora + 1, 100, BATIMENTO_MS * 3);
+        let s = h.serie(
+            "claude:a",
+            Janela::Sessao,
+            agora - 3_600_000,
+            agora + 1,
+            100,
+            BATIMENTO_MS * 3,
+        );
         assert!(s.is_empty(), "{s:?}");
         h.fechar();
         let _ = std::fs::remove_dir_all(&dir);
@@ -525,7 +596,10 @@ mod tests {
         assert!(h.mais_antigo().unwrap() <= agora - 10 * DIA_MS);
         h.configurar(5);
         let antigo = h.mais_antigo().expect("o ponto recente continua");
-        assert!(antigo > agora - 5 * DIA_MS, "o ponto de 10 dias atras devia ter sido apagado");
+        assert!(
+            antigo > agora - 5 * DIA_MS,
+            "o ponto de 10 dias atras devia ter sido apagado"
+        );
         h.fechar();
         let _ = std::fs::remove_dir_all(&dir);
     }
