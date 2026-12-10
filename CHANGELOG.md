@@ -30,6 +30,15 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Dashboards: o gráfico de modelos ganhou o modo "Por tipo", que empilha entrada, saída, cache criado e cache lido em cores diferentes.
+- Dashboards: o cache (lido e criado) agora aparece no tooltip e na legenda de cada modelo, no card "Total de tokens" da Visão Geral, no ranking de Projetos e nos cards do topo da tela Dashboards.
+
+### Alterado
+- Dashboards: o cache passa a aparecer por padrão no gráfico de modelos, em tons mais claros da cor de cada modelo; a caixa "Incluir cache" virou os botões "Com cache" e "Sem cache".
+
+## [0.2.86] - 2026-12-10
+
+### Adicionado
 - Dashboards: filtro de período com 24h, 7 dias, 30 dias, 90 dias, 1 ano, "Tudo" ou um intervalo personalizado com data e hora; até 2 dias, o gráfico de modelos mostra barras por hora.
 - Dashboards: opção "Incluir cache" no gráfico de modelos, para somar os tokens de cache (lido e criado) à entrada e à saída.
 - Configurações › Histórico: tempo de retenção das métricas dos Dashboards em dias (padrão: 1 ano; 0 = sem limite), espaço usado em disco e botão para reimportar dos transcripts.

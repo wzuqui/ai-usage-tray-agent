@@ -358,6 +358,7 @@ svg text { fill: #9a968d; font-size: 11px; }
        padding: 8px 12px; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.55); font-size: 13px; min-width: 150px; }
 .tip .th { color: #e8e6e1; font-weight: 600; margin-bottom: 5px; }
 .tip .tr { display: flex; align-items: center; gap: 7px; color: #c9c5bc; padding: 1px 0; }
+.tip .tr-det { color: #9a968d; font-size: 11px; padding: 0 0 3px 15px; }
 .tip .tr b { margin-left: auto; padding-left: 14px; color: #fff; font-weight: 600; }
 .tip .dot { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 
@@ -577,7 +578,15 @@ svg text { fill: #9a968d; font-size: 11px; }
 .hint { color: #9a968d; font-size: 13px; margin: 0 0 14px; }
 .field { margin-bottom: 16px; }
 .settings-sub { font-size: 15px; font-weight: 600; color: #e8e6e1; margin: 26px 0 12px; padding-top: 18px; border-top: 1px solid #34322d; }
-.dash-cache { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: #9a968d; cursor: pointer; user-select: none; }
+.dash-grafico-opcoes { display: flex; align-items: center; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+.dash-agrupar { display: inline-flex; gap: 2px; background: #2a2926; border: 1px solid #34322d; border-radius: 8px; padding: 2px; }
+.dash-agrupar button { background: transparent; border: none; color: #9a968d; padding: 4px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+.dash-agrupar button:hover { color: #e8e6e1; }
+.dash-agrupar button.on { background: #3a3833; color: #fff; }
+.legend-tons { display: flex; gap: 16px; font-size: 12px; color: #9a968d; margin-bottom: 2px; }
+.legend-tons span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-tons i { width: 11px; height: 11px; border-radius: 3px; background: #e8e6e1; }
+.card .val .sub { font-size: 12px; font-weight: 400; color: #9a968d; }
 .field > label:not(.check) { display: block; font-size: 14px; color: #c9c5bc; margin-bottom: 6px; }
 .field .desc { color: #807c74; font-size: 12.5px; margin-top: 5px; }
 .req { color: #d97757; font-weight: 600; font-size: 12px; }

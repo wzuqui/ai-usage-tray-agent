@@ -165,7 +165,10 @@
               </div>
 
               <div id="view-modelos" class="hide">
-                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="cache-toggle"> Incluir cache</label>
+                <div class="dash-grafico-opcoes">
+                  <div class="dash-agrupar" role="group" aria-label="Agrupar o gráfico"><button type="button" data-g="modelo">Por modelo</button><button type="button" data-g="tipo">Por tipo</button></div>
+                  <div class="dash-agrupar" role="group" aria-label="Cache no gráfico"><button type="button" data-c="sim" title="Mostra o cache lido e o cache criado na pilha, em tons mais claros">Com cache</button><button type="button" data-c="nao">Sem cache</button></div>
+                </div>
                 <div id="chart"></div>
                 <div class="legend" id="legend"></div>
               </div>
@@ -233,7 +236,10 @@
               </div>
 
               <div id="codexl-view-modelos" class="hide">
-                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="codexl-cache-toggle"> Incluir cache</label>
+                <div class="dash-grafico-opcoes">
+                  <div class="dash-agrupar" role="group" aria-label="Agrupar o gráfico"><button type="button" data-g="modelo">Por modelo</button><button type="button" data-g="tipo">Por tipo</button></div>
+                  <div class="dash-agrupar" role="group" aria-label="Cache no gráfico"><button type="button" data-c="sim" title="Mostra o cache lido e o cache criado na pilha, em tons mais claros">Com cache</button><button type="button" data-c="nao">Sem cache</button></div>
+                </div>
                 <div id="codexl-chart"></div>
                 <div class="legend" id="codexl-legend"></div>
               </div>
@@ -293,7 +299,10 @@
               </div>
 
               <div id="gemini-view-modelos" class="hide">
-                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="gemini-cache-toggle"> Incluir cache</label>
+                <div class="dash-grafico-opcoes">
+                  <div class="dash-agrupar" role="group" aria-label="Agrupar o gráfico"><button type="button" data-g="modelo">Por modelo</button><button type="button" data-g="tipo">Por tipo</button></div>
+                  <div class="dash-agrupar" role="group" aria-label="Cache no gráfico"><button type="button" data-c="sim" title="Mostra o cache lido e o cache criado na pilha, em tons mais claros">Com cache</button><button type="button" data-c="nao">Sem cache</button></div>
+                </div>
                 <div id="gemini-chart"></div>
                 <div class="legend" id="gemini-legend"></div>
               </div>
