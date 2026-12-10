@@ -20,7 +20,7 @@
 use core::ffi::c_void;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 
@@ -38,17 +38,21 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASS_NAME: PCWSTR = w!("AiUsageTaskbarWidget");
 const TIMER_ID: usize = 1;
 const WM_APP_UPDATE: u32 = WM_APP + 1;
+const WM_APP_LAYOUT: u32 = WM_APP + 2;
 
 /// Tamanho padrao da fonte em pontos (Segoe UI, regular).
 const FONT_POINT_DEFAULT: i32 = 9;
 
-/// Provedores exibidos, na ordem da esquerda para a direita.
-const SLOTS: [(&str, &str); 3] = [
-    ("codex", "Codex"),
-    ("claude", "Claude"),
-    ("gemini", "Gemini"),
-];
-const SLOT_COUNT: usize = SLOTS.len();
+/// Um item exibido na barra de tarefas (um provedor ou uma conta especifica).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskbarItem {
+    /// Chave unica do item (ex.: `"claude:ab12cd"`, `"codex:ef3456"`, `"gemini"`).
+    pub key: String,
+    /// Linha superior desenhada na barra (ex.: `"Claude"`, `"Claude · Pessoal"`).
+    pub label: String,
+    /// Linha inferior (ex.: `"20% (2:36h) | 50% (2d)"`).
+    pub detail: String,
+}
 
 /// Informacao de um monitor que possui barra de tarefas visivel no Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,12 +90,14 @@ impl MonitorFilter {
     }
 }
 
-struct ProviderState {
-    key: &'static str,
-    label: &'static str,
-    enabled: bool,
+struct SlotState {
+    /// ID estavel deste slot (guardado em `GWLP_USERDATA` da janela Win32).
+    id: usize,
+    key: String,
+    label: String,
     detail: String,
-    /// HWNDs das janelas ativas deste provedor (uma por barra de tarefas ativa).
+    enabled: bool,
+    /// HWNDs das janelas ativas deste slot (uma por barra de tarefas ativa).
     /// Guardados como isize porque HWND nao e' `Send`.
     hwnds: Vec<isize>,
 }
@@ -99,8 +105,8 @@ struct ProviderState {
 /// Estado local (thread dos widgets) de uma barra de tarefas ativa.
 struct BarState {
     is_primary: bool,
-    /// HWND do widget de cada slot nesta barra (0 = inexistente).
-    widgets: [isize; SLOT_COUNT],
+    /// Mapa `slot_id -> widget_hwnd` para os widgets filhos desta barra.
+    widgets: BTreeMap<usize, isize>,
     /// Ultima borda conhecida de um widget vizinho (-1 = nenhuma).
     sticky_strip: i32,
     /// Quantos ticks seguidos o vizinho nao foi detectado.
@@ -113,7 +119,7 @@ impl BarState {
     fn new(is_primary: bool) -> Self {
         Self {
             is_primary,
-            widgets: [0; SLOT_COUNT],
+            widgets: BTreeMap::new(),
             sticky_strip: -1,
             strip_missing: 0,
             last_side: -1,
@@ -121,7 +127,8 @@ impl BarState {
     }
 }
 
-static STATE: OnceLock<Mutex<Vec<ProviderState>>> = OnceLock::new();
+static STATE: OnceLock<Mutex<Vec<SlotState>>> = OnceLock::new();
+static NEXT_SLOT_ID: AtomicUsize = AtomicUsize::new(1);
 static MONITORS: OnceLock<Mutex<MonitorFilter>> = OnceLock::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -170,21 +177,8 @@ fn menu_command_id(cmd: usize) -> Option<&'static str> {
     }
 }
 
-fn state() -> &'static Mutex<Vec<ProviderState>> {
-    STATE.get_or_init(|| {
-        Mutex::new(
-            SLOTS
-                .iter()
-                .map(|&(key, label)| ProviderState {
-                    key,
-                    label,
-                    enabled: false,
-                    detail: String::new(),
-                    hwnds: Vec::new(),
-                })
-                .collect(),
-        )
-    })
+fn state() -> &'static Mutex<Vec<SlotState>> {
+    STATE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 fn monitors_lock() -> std::sync::MutexGuard<'static, MonitorFilter> {
@@ -220,7 +214,7 @@ pub fn list_monitors() -> Vec<TaskbarMonitorInfo> {
 /// anterior com o lock seguro). Critico nos callbacks `extern "system"` (wnd_proc/
 /// paint): um `unwrap()` que desse panic ali estaria fazendo unwind atraves da
 /// fronteira FFI (comportamento indefinido). Recuperar o guard evita o panic.
-fn lock_state() -> std::sync::MutexGuard<'static, Vec<ProviderState>> {
+fn lock_state() -> std::sync::MutexGuard<'static, Vec<SlotState>> {
     state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -308,25 +302,91 @@ fn font_color_override() -> Option<COLORREF> {
     }
 }
 
-/// Atualiza um provedor (habilitado + linha de detalhe) e pede repintura em
-/// todas as barras ativas.
+/// Atualiza a lista completa de itens exibidos na barra de tarefas (na ordem
+/// esquerda → direita) e pede repintura/relayout em todas as barras ativas
+/// apenas quando algo mudou.
 ///
 /// A criacao/destruicao das janelas acontece na thread dos widgets (proximo
-/// tick do timer); aqui apenas guardamos o estado e avisamos para repintar.
-pub fn set_provider(key: &str, enabled: bool, detail: String) {
-    let hwnds = {
-        let mut slots = lock_state();
-        match slots.iter_mut().find(|slot| slot.key == key) {
-            Some(slot) => {
-                slot.enabled = enabled;
-                slot.detail = detail;
-                slot.hwnds.clone()
-            }
-            None => Vec::new(),
+/// tick do timer); mudancas de texto ou ordem em janelas ja' existentes sao
+/// repintadas e redimensionadas imediatamente.
+pub fn set_items(items: Vec<TaskbarItem>) {
+    let order: Vec<String> = items.iter().map(|item| item.key.clone()).collect();
+    let order_changed = {
+        let mut current = order_lock();
+        if *current != order {
+            *current = order;
+            true
+        } else {
+            false
         }
     };
-    for hwnd in hwnds {
-        if hwnd != 0 {
+
+    let (changed_hwnds, layout_hwnd) = {
+        let mut slots = lock_state();
+        let mut prev_enabled: Vec<(usize, bool)> = Vec::with_capacity(slots.len());
+        for slot in slots.iter_mut() {
+            prev_enabled.push((slot.id, slot.enabled));
+            slot.enabled = false;
+        }
+        let mut to_notify = Vec::new();
+        let mut any_text_changed = false;
+        let mut any_existing_hwnd: isize = 0;
+
+        for item in items {
+            if let Some(slot) = slots.iter_mut().find(|s| s.key == item.key) {
+                let text_changed = slot.label != item.label || slot.detail != item.detail;
+                if text_changed {
+                    slot.label = item.label;
+                    slot.detail = item.detail;
+                    any_text_changed = true;
+                }
+                slot.enabled = true;
+                for &hwnd in &slot.hwnds {
+                    if hwnd != 0 {
+                        if any_existing_hwnd == 0 {
+                            any_existing_hwnd = hwnd;
+                        }
+                        if text_changed {
+                            to_notify.push(hwnd);
+                        }
+                    }
+                }
+            } else {
+                let id = NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed);
+                slots.push(SlotState {
+                    id,
+                    key: item.key,
+                    label: item.label,
+                    detail: item.detail,
+                    enabled: true,
+                    hwnds: Vec::new(),
+                });
+            }
+        }
+
+        let enabled_changed = slots.iter().any(|s| {
+            prev_enabled
+                .iter()
+                .find(|&&(id, _)| id == s.id)
+                .map(|&(_, was)| was != s.enabled)
+                .unwrap_or(true)
+        });
+        let needs_layout =
+            (order_changed || any_text_changed || enabled_changed) && any_existing_hwnd != 0;
+        (to_notify, if needs_layout { any_existing_hwnd } else { 0 })
+    };
+
+    if layout_hwnd != 0 {
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(layout_hwnd as *mut c_void)),
+                WM_APP_LAYOUT,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    } else {
+        for hwnd in changed_hwnds {
             unsafe {
                 let _ = PostMessageW(
                     Some(HWND(hwnd as *mut c_void)),
@@ -339,24 +399,14 @@ pub fn set_provider(key: &str, enabled: bool, detail: String) {
     }
 }
 
-/// Ordem de exibição dos provedores (chaves), aplicada só ao POSICIONAMENTO. O
-/// `STATE` mantém a ordem fixa de criação — cada janela é ligada ao seu índice para
-/// pintar o provedor certo (ver wnd_proc/paint); reordenar o `STATE` embaralharia
-/// o conteúdo das janelas. Por isso a ordem vive à parte e só afeta o layout.
+/// Ordem de exibicao dos itens (chaves), aplicada ao POSICIONAMENTO.
 static ORDER: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
 fn order_lock() -> std::sync::MutexGuard<'static, Vec<String>> {
     ORDER
-        .get_or_init(|| Mutex::new(SLOTS.iter().map(|(key, _)| key.to_string()).collect()))
+        .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Define a ordem de exibição (esquerda→direita) por chave de provedor. Só guarda a
-/// lista; o `position_widgets` ordena o layout por ela no próximo tick (~1s). Chaves
-/// desconhecidas/ausentes são tratadas pela própria ordenação (vão para o fim).
-pub fn set_order(order: &[String]) {
-    *order_lock() = order.to_vec();
 }
 
 fn run_thread() {
@@ -526,7 +576,7 @@ unsafe fn maintain() {
             .collect();
         for bar_hwnd in stale {
             if let Some(bar) = map.remove(&bar_hwnd) {
-                for w in bar.widgets {
+                for &w in bar.widgets.values() {
                     if w != 0 {
                         removed_widgets.push(w);
                     }
@@ -548,44 +598,51 @@ unsafe fn maintain() {
         }
     }
 
-    // Snapshot dos provedores habilitados (sem segurar lock durante Win32).
-    let enabled_flags: [bool; SLOT_COUNT] = {
+    // Snapshot dos slots (sem segurar lock durante Win32).
+    let slot_snapshot: Vec<(usize, bool)> = {
         let slots = lock_state();
-        let mut flags = [false; SLOT_COUNT];
-        for (i, slot) in slots.iter().enumerate().take(SLOT_COUNT) {
-            flags[i] = slot.enabled;
-        }
-        flags
+        slots.iter().map(|slot| (slot.id, slot.enabled)).collect()
     };
 
-    // Para cada barra ativa, cria/destroi widgets conforme `enabled_flags`.
+    // Para cada barra ativa, cria/destroi widgets conforme `slot_snapshot`.
     for bar_info in &active_bars {
         let taskbar = HWND(bar_info.hwnd as *mut c_void);
         let current_widgets = BARS.with(|bars| {
             bars.borrow()
                 .get(&bar_info.hwnd)
-                .map(|b| b.widgets)
-                .unwrap_or([0; SLOT_COUNT])
+                .map(|b| b.widgets.clone())
+                .unwrap_or_default()
         });
 
-        let mut updated_widgets = current_widgets;
-        for (index, &enabled) in enabled_flags.iter().enumerate() {
-            let w = current_widgets[index];
+        let mut updated_widgets: BTreeMap<usize, isize> = BTreeMap::new();
+        for &(id, enabled) in &slot_snapshot {
+            let w = current_widgets.get(&id).copied().unwrap_or(0);
             let exists = w != 0 && IsWindow(Some(HWND(w as *mut c_void))).as_bool();
-            if enabled && !exists {
-                if let Some(handle) = create_widget(taskbar, index) {
-                    updated_widgets[index] = handle.0 as isize;
-                } else {
-                    updated_widgets[index] = 0;
+            if enabled {
+                if exists {
+                    updated_widgets.insert(id, w);
+                } else if let Some(handle) = create_widget(taskbar, id) {
+                    updated_widgets.insert(id, handle.0 as isize);
                 }
-            } else if !enabled && w != 0 {
+            } else if w != 0 {
                 if exists {
                     let _ = DestroyWindow(HWND(w as *mut c_void));
                 }
                 KEY_COLORS.with(|cache| {
                     cache.borrow_mut().remove(&w);
                 });
-                updated_widgets[index] = 0;
+            }
+        }
+        // Destroi eventuais widgets de slots que ja' sairam do STATE.
+        for (&id, &w) in &current_widgets {
+            if !slot_snapshot.iter().any(|&(sid, _)| sid == id) && w != 0 {
+                let handle = HWND(w as *mut c_void);
+                if IsWindow(Some(handle)).as_bool() {
+                    let _ = DestroyWindow(handle);
+                }
+                KEY_COLORS.with(|cache| {
+                    cache.borrow_mut().remove(&w);
+                });
             }
         }
 
@@ -597,24 +654,32 @@ unsafe fn maintain() {
         });
     }
 
-    // Sincroniza a lista de HWNDs ativos no STATE para que `set_provider`
-    // consiga notificar todas as barras via `WM_APP_UPDATE`.
-    let hwnds_by_slot: [Vec<isize>; SLOT_COUNT] = BARS.with(|bars| {
+    // Sincroniza a lista de HWNDs ativos no STATE para que `set_items`
+    // consiga notificar todas as barras e remove slots desabilitados.
+    let hwnds_by_slot: BTreeMap<usize, Vec<isize>> = BARS.with(|bars| {
         let map = bars.borrow();
-        let mut acc: [Vec<isize>; SLOT_COUNT] = std::array::from_fn(|_| Vec::new());
+        let mut acc: BTreeMap<usize, Vec<isize>> = BTreeMap::new();
         for bar in map.values() {
-            for (i, &w) in bar.widgets.iter().enumerate() {
+            for (&id, &w) in &bar.widgets {
                 if w != 0 {
-                    acc[i].push(w);
+                    acc.entry(id).or_default().push(w);
                 }
             }
         }
         acc
     });
+    let disabled_ids: Vec<usize> = slot_snapshot
+        .iter()
+        .filter(|&&(_, enabled)| !enabled)
+        .map(|&(id, _)| id)
+        .collect();
     {
         let mut slots = lock_state();
-        for (i, slot) in slots.iter_mut().enumerate().take(SLOT_COUNT) {
-            slot.hwnds = hwnds_by_slot[i].clone();
+        for slot in slots.iter_mut() {
+            slot.hwnds = hwnds_by_slot.get(&slot.id).cloned().unwrap_or_default();
+        }
+        if !disabled_ids.is_empty() {
+            slots.retain(|s| s.enabled || !disabled_ids.contains(&s.id));
         }
     }
 
@@ -737,7 +802,7 @@ unsafe fn position_widgets(taskbar: HWND) {
     let Some((bar_widgets, is_primary)) = BARS.with(|bars| {
         bars.borrow()
             .get(&bar_hwnd)
-            .map(|b| (b.widgets, b.is_primary))
+            .map(|b| (b.widgets.clone(), b.is_primary))
     }) else {
         return;
     };
@@ -762,17 +827,22 @@ unsafe fn position_widgets(taskbar: HWND) {
     }
 
     // Monta a lista de widgets habilitados desta barra e a ORDENA pela ordem
-    // configurada (por chave). O `index` continua sendo o indice no STATE.
+    // configurada (por chave). O `id` continua sendo o identificador estavel no STATE.
     let order = order_lock().clone();
-    let layout: Vec<(usize, isize, String, &'static str)> = {
+    let layout: Vec<(usize, isize, String, String)> = {
         let slots = lock_state();
-        let mut rows: Vec<(usize, isize, String, &'static str, &'static str)> = slots
+        let mut rows: Vec<(usize, isize, String, String, String)> = slots
             .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let hwnd = *bar_widgets.get(index)?;
+            .filter_map(|slot| {
+                let hwnd = *bar_widgets.get(&slot.id)?;
                 if slot.enabled && hwnd != 0 {
-                    Some((index, hwnd, slot.detail.clone(), slot.label, slot.key))
+                    Some((
+                        slot.id,
+                        hwnd,
+                        slot.detail.clone(),
+                        slot.label.clone(),
+                        slot.key.clone(),
+                    ))
                 } else {
                     None
                 }
@@ -782,7 +852,7 @@ unsafe fn position_widgets(taskbar: HWND) {
             order.iter().position(|k| k == key).unwrap_or(usize::MAX)
         });
         rows.into_iter()
-            .map(|(index, hwnd, detail, label, _key)| (index, hwnd, detail, label))
+            .map(|(id, hwnd, detail, label, _key)| (id, hwnd, detail, label))
             .collect()
     };
     if layout.is_empty() {
@@ -1128,11 +1198,11 @@ unsafe fn paint(hwnd: HWND) {
     let height = rect.bottom - rect.top;
 
     if width > 0 && height > 0 {
-        let index = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+        let id = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
         let (label, detail) = {
             let slots = lock_state();
-            match slots.get(index) {
-                Some(slot) => (slot.label.to_string(), slot.detail.clone()),
+            match slots.iter().find(|slot| slot.id == id) {
+                Some(slot) => (slot.label.clone(), slot.detail.clone()),
                 None => (String::new(), String::new()),
             }
         };
@@ -1347,6 +1417,16 @@ unsafe extern "system" fn wnd_proc(
             let _ = InvalidateRect(Some(hwnd), None, true);
             LRESULT(0)
         }
+        WM_APP_LAYOUT => {
+            let bar_hwnds: Vec<isize> = BARS.with(|bars| bars.borrow().keys().copied().collect());
+            for raw in bar_hwnds {
+                let taskbar = HWND(raw as *mut c_void);
+                if IsWindow(Some(taskbar)).as_bool() {
+                    position_widgets(taskbar);
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             // Clique no widget: abre a janela do app (mesma acao do clique no tray).
             if let Some(callback) = ON_ACTIVATE.get() {
@@ -1370,22 +1450,20 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(1)
         }
         WM_DESTROY => {
-            let index = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+            let id = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
             let raw = hwnd.0 as isize;
             KEY_COLORS.with(|cache| {
                 cache.borrow_mut().remove(&raw);
             });
             BARS.with(|bars| {
                 for bar in bars.borrow_mut().values_mut() {
-                    if let Some(slot) = bar.widgets.get_mut(index) {
-                        if *slot == raw {
-                            *slot = 0;
-                        }
+                    if bar.widgets.get(&id).copied() == Some(raw) {
+                        bar.widgets.remove(&id);
                     }
                 }
             });
             let mut slots = lock_state();
-            if let Some(slot) = slots.get_mut(index) {
+            if let Some(slot) = slots.iter_mut().find(|s| s.id == id) {
                 slot.hwnds.retain(|&h| h != raw);
             }
             LRESULT(0)

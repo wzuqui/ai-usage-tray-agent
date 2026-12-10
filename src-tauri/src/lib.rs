@@ -3816,6 +3816,129 @@ fn send_metric_to_loki(
     }
 }
 
+/// Monta o titulo exibido na barra de tarefas para uma conta.
+/// - Se a conta tem apelido, exibe `"<Provedor> · <Apelido>"` (ex.: `"Claude · Pessoal"`).
+/// - Sem apelido, se ha' mais de uma conta no provedor, usa a parte local do e-mail
+///   (truncada em 12 caracteres) ou `"Principal"` / numero para diferencia-las.
+/// - Com uma unica conta e sem apelido, exibe apenas `"<Provedor>"`.
+fn rotulo_conta_barra(
+    provedor: Provedor,
+    apelido: Option<&str>,
+    email: Option<&str>,
+    varias_contas: bool,
+    principal: bool,
+    indice: usize,
+) -> String {
+    if let Some(apelido) = apelido.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("{} · {apelido}", provedor.nome());
+    }
+    if !varias_contas {
+        return provedor.nome().to_string();
+    }
+    if let Some(local) = email
+        .and_then(|e| e.split('@').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let curto: String = local.chars().take(12).collect();
+        return format!("{} · {curto}", provedor.nome());
+    }
+    if principal {
+        format!("{} · Principal", provedor.nome())
+    } else {
+        format!("{} · {}", provedor.nome(), indice + 1)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn itens_barra_windows(
+    config_dir: Option<&Path>,
+    config: &AppConfig,
+    prefs: &contas::Prefs,
+    snapshot: &RuntimeSnapshot,
+) -> Vec<taskbar_widget::TaskbarItem> {
+    let mostrar_hora = config.barra_tarefas.mostrar_hora_reset();
+    let (mostra_sessao, mostra_semanal) = parse_janelas(&config.barra_tarefas.janelas);
+    let gemini = prefs.gemini();
+    let mut itens = Vec::new();
+
+    for provedor in ordem_dos_provedores(config, prefs) {
+        let ativo = match provedor {
+            Provedor::Codex => {
+                config.providers.codex.habilitado
+                    && config.providers.codex.mostra_na_taskbar_windows
+            }
+            Provedor::Claude => {
+                config.providers.claude.habilitado
+                    && config.providers.claude.mostra_na_taskbar_windows
+            }
+            Provedor::Gemini => gemini.habilitado && gemini.mostra_na_taskbar_windows,
+        };
+        if !ativo {
+            continue;
+        }
+
+        if provedor == Provedor::Gemini {
+            itens.push(taskbar_widget::TaskbarItem {
+                key: "gemini".to_string(),
+                label: "Gemini".to_string(),
+                detail: widget_detail(
+                    snapshot.metrica_da_barra(prefs, Provedor::Gemini),
+                    mostrar_hora,
+                    mostra_sessao,
+                    mostra_semanal,
+                ),
+            });
+            continue;
+        }
+
+        let contas_provedor = config_dir
+            .map(|dir| contas::listar(dir, provedor))
+            .unwrap_or_default();
+        if contas_provedor.is_empty() {
+            itens.push(taskbar_widget::TaskbarItem {
+                key: provedor.chave().to_string(),
+                label: provedor.nome().to_string(),
+                detail: widget_detail(
+                    snapshot.metrica_da_barra(prefs, provedor),
+                    mostrar_hora,
+                    mostra_sessao,
+                    mostra_semanal,
+                ),
+            });
+            continue;
+        }
+
+        let chaves: Vec<&str> = contas_provedor.iter().map(|c| c.chave.as_str()).collect();
+        let varias = contas_provedor.len() > 1;
+        for (indice, conta) in contas_provedor.iter().enumerate() {
+            if !prefs.mostra_na_barra(provedor, &conta.chave, &chaves) {
+                continue;
+            }
+            let label = rotulo_conta_barra(
+                provedor,
+                prefs.apelido(&conta.chave),
+                conta.email.as_deref(),
+                varias,
+                conta.principal,
+                indice,
+            );
+            itens.push(taskbar_widget::TaskbarItem {
+                key: conta.chave.clone(),
+                label,
+                detail: widget_detail(
+                    snapshot.metrics.get(&conta.chave),
+                    mostrar_hora,
+                    mostra_sessao,
+                    mostra_semanal,
+                ),
+            });
+        }
+    }
+
+    itens
+}
+
 fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> tauri::Result<()> {
     // `tray` so' e' usado no Linux (set_title); no Windows o handle serve apenas
     // como guarda de "o tray existe".
@@ -3856,46 +3979,11 @@ fn refresh_tray<R: Runtime>(app: &AppHandle<R>, shared: &Arc<SharedState>) -> ta
                 taskbar_widget::set_font_size(config.barra_tarefas.tamanho_fonte_pt());
                 taskbar_widget::set_font_color(config.barra_tarefas.cor_fonte_rgb());
                 apply_taskbar_monitors(&prefs.barra_monitores());
-                let ordem_barra: Vec<String> = ordem_dos_provedores(config, &prefs)
-                    .into_iter()
-                    .map(|p| p.chave().to_string())
-                    .collect();
-                taskbar_widget::set_order(&ordem_barra);
-                let mostrar_hora = config.barra_tarefas.mostrar_hora_reset();
-                let (mostra_sessao, mostra_semanal) = parse_janelas(&config.barra_tarefas.janelas);
-                let gemini = prefs.gemini();
-                taskbar_widget::set_provider(
-                    "codex",
-                    config.providers.codex.habilitado
-                        && config.providers.codex.mostra_na_taskbar_windows,
-                    widget_detail(
-                        snapshot.metrica_da_barra(&prefs, Provedor::Codex),
-                        mostrar_hora,
-                        mostra_sessao,
-                        mostra_semanal,
-                    ),
-                );
-                taskbar_widget::set_provider(
-                    "claude",
-                    config.providers.claude.habilitado
-                        && config.providers.claude.mostra_na_taskbar_windows,
-                    widget_detail(
-                        snapshot.metrica_da_barra(&prefs, Provedor::Claude),
-                        mostrar_hora,
-                        mostra_sessao,
-                        mostra_semanal,
-                    ),
-                );
-                taskbar_widget::set_provider(
-                    "gemini",
-                    gemini.habilitado && gemini.mostra_na_taskbar_windows,
-                    widget_detail(
-                        snapshot.metrica_da_barra(&prefs, Provedor::Gemini),
-                        mostrar_hora,
-                        mostra_sessao,
-                        mostra_semanal,
-                    ),
-                );
+                let config_dir = app
+                    .try_state::<RuntimePaths>()
+                    .map(|paths| paths.config_dir.clone());
+                let itens = itens_barra_windows(config_dir.as_deref(), config, &prefs, &snapshot);
+                taskbar_widget::set_items(itens);
             }
         }
 
@@ -5069,10 +5157,10 @@ fn status_das_contas(config_dir: &Path, provedor: Provedor, prefs: &contas::Pref
             .map(str::to_string)
             .or_else(|| contas.iter().find(|c| c.principal).map(|c| c.chave.clone()))
     };
-    let na_barra = resolvida(prefs.conta_na_barra(provedor));
     let enviada = resolvida(prefs.conta_enviada(provedor));
+    let chaves: Vec<&str> = contas.iter().map(|c| c.chave.as_str()).collect();
     let lista = contas
-        .into_iter()
+        .iter()
         .map(|conta| {
             let mut status = match provedor {
                 Provedor::Claude => claude_auth::status(&conta.arquivo),
@@ -5083,7 +5171,7 @@ fn status_das_contas(config_dir: &Path, provedor: Provedor, prefs: &contas::Pref
             status["principal"] = json!(conta.principal);
             status["apelido"] = json!(prefs.apelido(&conta.chave));
             status["mostraNoWidget"] = json!(prefs.mostra_no_widget(&conta.chave));
-            status["naBarra"] = json!(na_barra.as_deref() == Some(conta.chave.as_str()));
+            status["naBarra"] = json!(prefs.mostra_na_barra(provedor, &conta.chave, &chaves));
             status["enviada"] = json!(enviada.as_deref() == Some(conta.chave.as_str()));
             status
         })
@@ -5247,14 +5335,19 @@ fn remover_conta(
     Ok(())
 }
 
-/// Define (ou limpa, com vazio) o apelido de uma conta, exibido no lugar do e-mail.
+/// Define (ou limpa, com vazio) o apelido de uma conta, exibido no lugar do e-mail
+/// e ao lado do nome do provedor na barra de tarefas.
 #[tauri::command]
 fn set_conta_apelido(
+    app: AppHandle,
     paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
     conta: String,
     apelido: Option<String>,
 ) -> Result<(), String> {
-    contas::definir_apelido(&paths.config_dir, &conta, apelido)
+    contas::definir_apelido(&paths.config_dir, &conta, apelido)?;
+    let _ = refresh_tray(&app, shared.inner());
+    Ok(())
 }
 
 /// Mostra ou esconde uma conta no widget (aba Widget). O provedor inteiro continua
@@ -5268,16 +5361,21 @@ fn set_conta_widget(
     contas::definir_mostra_no_widget(&paths.config_dir, &conta, mostra)
 }
 
-/// Escolhe a conta que a barra de tarefas mostra no provedor dela (aba Barra). A
-/// barra ja' troca, sem esperar o proximo ciclo.
+/// Mostra ou esconde uma conta na barra de tarefas (aba Barra). Aceita varias
+/// contas juntas por provedor (`mostra: Some(bool)`), ou o modo legado de conta
+/// unica quando `mostra` e' omitido. A barra ja' atualiza sem esperar o proximo ciclo.
 #[tauri::command]
 fn set_conta_barra(
     app: AppHandle,
     paths: State<'_, RuntimePaths>,
     shared: State<'_, Arc<SharedState>>,
     conta: String,
+    mostra: Option<bool>,
 ) -> Result<(), String> {
-    contas::definir_conta_na_barra(&paths.config_dir, &conta)?;
+    match mostra {
+        Some(exibir) => contas::definir_mostra_na_barra(&paths.config_dir, &conta, exibir)?,
+        None => contas::definir_conta_na_barra(&paths.config_dir, &conta)?,
+    }
     let _ = refresh_tray(&app, shared.inner());
     Ok(())
 }
@@ -5705,6 +5803,118 @@ mod tests {
             chave_da_barra(Some("claude:x"), &metrics, principal),
             Some("claude:a")
         );
+    }
+
+    #[test]
+    fn rotulo_conta_barra_usa_apelido_email_ou_fallback() {
+        assert_eq!(
+            rotulo_conta_barra(Provedor::Claude, None, Some("a@b.com"), false, true, 0),
+            "Claude"
+        );
+        assert_eq!(
+            rotulo_conta_barra(
+                Provedor::Claude,
+                Some("Pessoal"),
+                Some("a@b.com"),
+                false,
+                true,
+                0
+            ),
+            "Claude · Pessoal"
+        );
+        assert_eq!(
+            rotulo_conta_barra(
+                Provedor::Claude,
+                Some("Trabalho"),
+                Some("corp@empresa.com"),
+                true,
+                false,
+                1
+            ),
+            "Claude · Trabalho"
+        );
+        assert_eq!(
+            rotulo_conta_barra(
+                Provedor::Codex,
+                None,
+                Some("joaosilva@gmail.com"),
+                true,
+                true,
+                0
+            ),
+            "Codex · joaosilva"
+        );
+        assert_eq!(
+            rotulo_conta_barra(Provedor::Claude, None, None, true, true, 0),
+            "Claude · Principal"
+        );
+        assert_eq!(
+            rotulo_conta_barra(Provedor::Claude, None, None, true, false, 1),
+            "Claude · 2"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn itens_barra_windows_exibe_varias_contas_com_apelidos_e_respeita_switches() {
+        let dir = env::temp_dir().join(format!("ai-usage-tray-barra-multi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let (arq_a, chave_a) =
+            contas::destino_do_login(&dir, Provedor::Claude, "org-a|pessoal@ex.com").unwrap();
+        claude_auth::store(&arq_a, "sk-a", "org-a", Some("pessoal@ex.com".to_string())).unwrap();
+        let (arq_b, chave_b) =
+            contas::destino_do_login(&dir, Provedor::Claude, "org-b|trabalho@ex.com").unwrap();
+        claude_auth::store(&arq_b, "sk-b", "org-b", Some("trabalho@ex.com".to_string())).unwrap();
+
+        contas::definir_apelido(&dir, &chave_a, Some("Pessoal".to_string())).unwrap();
+        contas::definir_apelido(&dir, &chave_b, Some("Trabalho".to_string())).unwrap();
+
+        let mut config = AppConfig::default();
+        config.providers.codex.habilitado = false;
+        config.providers.claude.habilitado = true;
+        config.providers.claude.mostra_na_taskbar_windows = true;
+
+        let mk_metric = |uso: f64| UsageMetric {
+            usuario: "teste".to_string(),
+            ferramenta: "claude".to_string(),
+            uso_percentual: Some(uso),
+            restante_percentual: Some(100.0 - uso),
+            status: "ok".to_string(),
+            coletado_em: Utc::now().to_rfc3339(),
+            reset_em: None,
+            erro: None,
+            uso_percentual_7d: None,
+            restante_percentual_7d: None,
+            reset_em_7d: None,
+            leitura_codex: None,
+            resets_disponiveis_codex: None,
+        };
+        let mut snapshot = RuntimeSnapshot::default();
+        snapshot.metrics.insert(chave_a.clone(), mk_metric(25.0));
+        snapshot.metrics.insert(chave_b.clone(), mk_metric(80.0));
+
+        // Ambas ligadas por padrao.
+        let prefs = contas::ler_prefs(&dir);
+        let itens = itens_barra_windows(Some(&dir), &config, &prefs, &snapshot);
+        assert_eq!(itens.len(), 2);
+        assert_eq!(itens[0].key, chave_a);
+        assert_eq!(itens[0].label, "Claude · Pessoal");
+        assert!(itens[0].detail.contains("25%"));
+        assert_eq!(itens[1].key, chave_b);
+        assert_eq!(itens[1].label, "Claude · Trabalho");
+        assert!(itens[1].detail.contains("80%"));
+
+        // Desliga a conta Trabalho: so' Pessoal aparece.
+        contas::definir_mostra_na_barra(&dir, &chave_b, false).unwrap();
+        let prefs2 = contas::ler_prefs(&dir);
+        let itens2 = itens_barra_windows(Some(&dir), &config, &prefs2, &snapshot);
+        assert_eq!(itens2.len(), 1);
+        assert_eq!(itens2[0].key, chave_a);
+        assert_eq!(itens2[0].label, "Claude · Pessoal");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

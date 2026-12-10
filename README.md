@@ -372,9 +372,10 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
   (`providers.<ia>.mostraNaTaskbarWindows`), `lado`, `deslocamento`, **monitores**
   (apenas principal, todos os monitores ou telas selecionadas — salvo em
   `contas.json`), `tamanhoFonte`, `corFonte` (com seletor de cor), `formatoReset`
-  (tempo restante ou hora/data exata) e `janelas` (quais janelas exibir). A barra
-  mostra **uma conta por provedor**: com duas, o cartão do provedor lista as
-  contas para escolher qual (padrão: a principal).
+  (tempo restante ou hora/data exata) e `janelas` (quais janelas exibir). Com
+  várias contas no mesmo provedor, o cartão lista switches por conta para exibir
+  uma ou ambas lado a lado na barra, mostrando o apelido ao lado do nome do
+  provedor.
 - **Notificações**: controla os alertas nativos do sistema para resets bônus (Windows via `tauri-plugin-notification` e Linux via `notify-rust` com `SuppressSound`) — ligar/desligar geral, avisar ao receber novo reset, avisar antes de vencer (1 a 30 dias, padrão 5), lembrete final 24h antes, som configurável e botão **Testar notificação** (`testar_notificacao_reset`). As preferências e a deduplicação ficam em `contas.json` (sem alterar `config.json`).
 - **Widget**: exibe o widget da área de trabalho — aparece quando ao menos um
   provedor está marcado (`mostraClaude`/`mostraCodex` ou Gemini) — e configura o que ele
@@ -583,8 +584,11 @@ No Windows o app desenha o uso diretamente na barra de tarefas. Cada provedor
   pelas **Configurações** do app ou editando o `config.json` direto; nos dois
   casos vale em ~1s. Só aparece na barra quando `habilitado` **e**
   `mostraNaTaskbarWindows` forem `true`.
-- A barra mostra **uma conta por provedor**: com duas, a escolhida na aba Barra das
-  Configurações (gravada no `contas.json`); sem escolha, a principal.
+- Com várias contas no mesmo provedor, é possível exibir uma ou ambas lado a
+  lado na barra de tarefas (switches por conta na aba Barra das Configurações,
+  gravados no `contas.json`). Quando há apelido definido (ou mais de uma conta
+  conectada), a barra identifica cada uma ao lado do nome do provedor (ex.:
+  `Claude · Pessoal` e `Claude · Trabalho`).
 - Em Linux/macOS o campo `mostraNaTaskbarWindows` é lido mas **ignorado**: o
   widget da barra de tarefas só existe no Windows. O campo é mantido no arquivo
   para que a mesma `config.json` seja portável entre sistemas.
