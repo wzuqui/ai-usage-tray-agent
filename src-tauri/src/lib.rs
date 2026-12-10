@@ -3821,6 +3821,7 @@ fn send_metric_to_loki(
 /// - Sem apelido, se ha' mais de uma conta no provedor, usa a parte local do e-mail
 ///   (truncada em 12 caracteres) ou `"Principal"` / numero para diferencia-las.
 /// - Com uma unica conta e sem apelido, exibe apenas `"<Provedor>"`.
+#[cfg(any(target_os = "windows", test))]
 fn rotulo_conta_barra(
     provedor: Provedor,
     apelido: Option<&str>,
