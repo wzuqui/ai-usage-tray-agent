@@ -383,17 +383,36 @@ fn reduzir(
 
 /// Abre (ou cria) o banco na pasta, conferindo/migrando a versao do formato.
 fn abrir(dir: &Path, retencao_dias: u32) -> Result<Arc<dyn Storage>, String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("falha ao criar a pasta do histórico: {e}"))?;
+    let (storage, versao) = abrir_tsink(
+        dir,
+        retencao_dias,
+        TimestampPrecision::Milliseconds,
+        VERSAO_FORMATO,
+    )?;
+    if let Some(v) = versao {
+        migrar(&storage, v)?;
+    }
+    Ok(storage)
+}
+
+/// Abre (ou cria) um banco tsink na pasta, conferindo a versao do formato em
+/// `versao.json` (compartilhado pelo historico de uso e pelas metricas dos
+/// dashboards). Um formato MAIS NOVO que `formato` (app mais velho lendo dados de
+/// um mais novo) e' recusado sem tocar nos dados. Devolve tambem a versao que
+/// estava gravada antes (`None` = pasta nova), para quem chama migrar.
+pub(crate) fn abrir_tsink(
+    dir: &Path,
+    retencao_dias: u32,
+    precisao: TimestampPrecision,
+    formato: u32,
+) -> Result<(Arc<dyn Storage>, Option<u32>), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("falha ao criar a pasta do banco: {e}"))?;
     let arquivo = dir.join(ARQUIVO_VERSAO);
     let versao = ler_versao(&arquivo);
-    match versao {
-        Some(v) if v > VERSAO_FORMATO => {
-            return Err(format!(
-                "o histórico foi gravado por uma versão mais nova do app (formato {v}); atualize o app para usá-lo"
-            ));
-        }
-        _ => {}
+    if let Some(v) = versao.filter(|v| *v > formato) {
+        return Err(format!(
+            "os dados foram gravados por uma versão mais nova do app (formato {v}); atualize o app para usá-los"
+        ));
     }
     let dias = if retencao_dias == 0 {
         SEM_LIMITE_DIAS
@@ -402,27 +421,23 @@ fn abrir(dir: &Path, retencao_dias: u32) -> Result<Arc<dyn Storage>, String> {
     };
     let storage = StorageBuilder::new()
         .with_data_path(dir)
-        .with_timestamp_precision(TimestampPrecision::Milliseconds)
+        .with_timestamp_precision(precisao)
         .with_retention(Duration::from_secs(dias * 24 * 60 * 60))
-        // Um arquivo truncado por queda de energia nao deve derrubar o historico
+        // Um arquivo truncado por queda de energia nao deve derrubar o banco
         // inteiro: descarta o trecho corrompido do WAL e segue.
         .with_wal_replay_mode(WalReplayMode::Salvage)
-        // Particoes de 1 dia: poucas coletas por hora, menos arquivos pequenos.
+        // Particoes de 1 dia: poucas gravacoes por hora, menos arquivos pequenos.
         .with_partition_duration(Duration::from_secs(24 * 60 * 60))
-        // Um app de bandeja grava uma linha a cada coleta: um escritor basta (o
-        // padrao e' um por CPU).
+        // Um app de bandeja grava pouco: um escritor basta (o padrao e' um por CPU).
         .with_max_writers(1)
         .build()
-        .map_err(|e| format!("falha ao abrir o histórico: {e}"))?;
-    if let Some(v) = versao {
-        migrar(&storage, v)?;
-    }
-    if versao != Some(VERSAO_FORMATO) {
-        let conteudo = json!({ "formato": VERSAO_FORMATO }).to_string();
+        .map_err(|e| format!("falha ao abrir o banco: {e}"))?;
+    if versao != Some(formato) {
+        let conteudo = json!({ "formato": formato }).to_string();
         std::fs::write(&arquivo, conteudo)
-            .map_err(|e| format!("falha ao gravar a versão do histórico: {e}"))?;
+            .map_err(|e| format!("falha ao gravar a versão do banco: {e}"))?;
     }
-    Ok(storage)
+    Ok((storage, versao))
 }
 
 fn ler_versao(arquivo: &Path) -> Option<u32> {
@@ -464,7 +479,7 @@ fn iso(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-fn tamanho_pasta(dir: &Path) -> u64 {
+pub(crate) fn tamanho_pasta(dir: &Path) -> u64 {
     let Ok(entradas) = std::fs::read_dir(dir) else {
         return 0;
     };

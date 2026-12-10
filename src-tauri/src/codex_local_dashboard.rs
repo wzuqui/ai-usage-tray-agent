@@ -1,9 +1,10 @@
-// Dashboard local de uso do Codex CLI, no mesmo contrato JSON de
-// `usage_dashboard.rs` (Dashboard Claude) e `gemini_dashboard.rs`, lendo os
-// rollouts que o Codex grava em:
+// Leitor dos rollouts locais do Codex CLI para o Dashboard Codex, no mesmo
+// formato de eventos do leitor do Claude (`usage_dashboard.rs`) e do Gemini
+// (`gemini_dashboard.rs`). Os rollouts ficam em:
 //   ~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl
 //
-// - Sessao: um arquivo (o `session_meta` traz o inicio, a pasta e a conta).
+// - Sessao: um arquivo (o `session_meta` traz o inicio, a pasta e a conta). Uma
+//   sessao sem nenhuma atividade (aberta e fechada) nao conta.
 // - Conta: `creator_account_id` do `session_meta` (o mesmo `account_id` do login).
 // - Projeto: nome da pasta onde a sessao comecou (o `cwd` do `session_meta`).
 // - Mensagens: eventos `item_completed` de `UserMessage` e `AgentMessage`.
@@ -13,76 +14,28 @@
 //   diferenca para o anterior, no modelo do `turn_context` vigente. A entrada nao
 //   inclui o cache (o `input_tokens` do Codex inclui, entao ele e' descontado).
 //
-// So' cobre o uso desta maquina, como os dashboards do Claude e do Gemini.
+// So' cobre o uso desta maquina, como os dashboards do Claude e do Gemini. Quem
+// grava no banco e consulta por periodo e' `metricas.rs`.
 
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
-    time::{Instant, SystemTime},
 };
 
-use chrono::{DateTime, Local, Timelike};
-use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
-struct ModelTotals {
-    #[serde(rename = "in")]
-    input: u64,
-    out: u64,
-    #[serde(rename = "cacheRead")]
-    cache_read: u64,
-    #[serde(rename = "cacheCreate")]
-    cache_create: u64,
-}
+use crate::metricas::{ms_de_iso, Evento, Leitura, Sessao, Tipo, Tokens4};
 
-#[derive(Debug, Clone, Default, Serialize)]
-struct ProjStats {
-    msgs: u64,
-    tokens: u64,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-struct DayStats {
-    msgs: u64,
-    #[serde(rename = "userMsgs")]
-    user_msgs: u64,
-    tools: u64,
-    sessions: u64,
-    models: HashMap<String, ModelTotals>,
-    #[serde(rename = "toolsByName")]
-    tools_by_name: HashMap<String, u64>,
-    projects: HashMap<String, ProjStats>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct FileAgg {
-    days: HashMap<String, DayStats>,
-    /// Inicio da sessao (timestamp do `session_meta`, senao da primeira linha).
-    first_ts: Option<String>,
-    /// `account_id` da conta dona da sessao.
-    owner: Option<String>,
-}
-
-struct CacheEntry {
-    mtime: SystemTime,
-    size: u64,
-    agg: FileAgg,
-}
-
-static FILE_CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn sessions_dir() -> Option<PathBuf> {
+/// Pasta dos rollouts (`~/.codex/sessions`).
+pub(crate) fn pasta() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".codex").join("sessions"))
 }
 
-fn local_date(ts: &str) -> Option<String> {
-    DateTime::parse_from_rfc3339(ts)
-        .ok()
-        .map(|value| value.with_timezone(&Local).format("%Y-%m-%d").to_string())
+/// Rollouts (`*.jsonl`) da pasta, em qualquer subpasta de data.
+pub(crate) fn arquivos(raiz: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    list_jsonl_files(raiz, &mut files);
+    files
 }
 
 fn num(o: &Value, campo: &str) -> u64 {
@@ -106,12 +59,14 @@ fn ferramenta(payload: &Value) -> Option<String> {
     }
 }
 
-fn parse_rollout(text: &str) -> FileAgg {
-    let mut agg = FileAgg::default();
+/// Eventos de um rollout inteiro. `id` identifica a sessao (o caminho do arquivo).
+pub(crate) fn ler(text: &str, id: &str) -> Leitura {
+    let mut leitura = Leitura::default();
     let mut proj: Option<String> = None;
     let mut modelo: Option<String> = None;
+    let mut inicio: Option<i64> = None;
     // Ultimo total acumulado (entrada sem cache, saida, cache lido, cache gravado).
-    let mut anterior = ModelTotals::default();
+    let mut anterior = Tokens4::default();
 
     for line in text.lines() {
         if line.is_empty() {
@@ -120,19 +75,33 @@ fn parse_rollout(text: &str) -> FileAgg {
         let Ok(o) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let Some(ts) = o.get("timestamp").and_then(Value::as_str) else {
+        let Some(ts) = o
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(ms_de_iso)
+        else {
             continue;
         };
-        if agg.first_ts.is_none() {
-            agg.first_ts = Some(ts.to_string());
+        if inicio.is_none() {
+            inicio = Some(ts);
         }
         let Some(payload) = o.get("payload") else {
             continue;
         };
+        let projeto = proj.clone().unwrap_or_default();
+        let evento = |tipo: Tipo| Evento {
+            ts,
+            projeto: projeto.clone(),
+            tipo,
+        };
         match o.get("type").and_then(Value::as_str).unwrap_or("") {
             "session_meta" => {
-                if let Some(inicio) = payload.get("timestamp").and_then(Value::as_str) {
-                    agg.first_ts = Some(inicio.to_string());
+                if let Some(t) = payload
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .and_then(ms_de_iso)
+                {
+                    inicio = Some(t);
                 }
                 if proj.is_none() {
                     proj = payload
@@ -141,7 +110,7 @@ fn parse_rollout(text: &str) -> FileAgg {
                         .and_then(crate::tokens_projeto::nome_da_pasta);
                 }
                 if let Some(conta) = payload.get("creator_account_id").and_then(Value::as_str) {
-                    agg.owner = Some(conta.to_string());
+                    leitura.dono = Some(conta.to_string());
                 }
             }
             "turn_context" => {
@@ -156,89 +125,66 @@ fn parse_rollout(text: &str) -> FileAgg {
                 }
             }
             "response_item" => {
-                let Some(nome) = ferramenta(payload) else {
-                    continue;
-                };
-                let Some(date) = local_date(ts) else {
-                    continue;
-                };
-                let day = agg.days.entry(date).or_default();
-                day.tools += 1;
-                *day.tools_by_name.entry(nome).or_default() += 1;
-            }
-            "event_msg" => {
-                let Some(date) = local_date(ts) else {
-                    continue;
-                };
-                match payload.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "item_completed" => {
-                        let tipo = payload
-                            .get("item")
-                            .and_then(|i| i.get("type"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        if tipo != "UserMessage" && tipo != "AgentMessage" {
-                            continue;
-                        }
-                        let day = agg.days.entry(date).or_default();
-                        day.msgs += 1;
-                        if tipo == "UserMessage" {
-                            day.user_msgs += 1;
-                        }
-                        if let Some(p) = &proj {
-                            day.projects.entry(p.clone()).or_default().msgs += 1;
-                        }
-                    }
-                    "token_count" => {
-                        let Some(uso) =
-                            payload.get("info").and_then(|i| i.get("total_token_usage"))
-                        else {
-                            continue;
-                        };
-                        let cache_read = num(uso, "cached_input_tokens");
-                        let cache_create = num(uso, "cache_write_input_tokens");
-                        let total = ModelTotals {
-                            input: num(uso, "input_tokens")
-                                .saturating_sub(cache_read + cache_create),
-                            out: num(uso, "output_tokens"),
-                            cache_read,
-                            cache_create,
-                        };
-                        // Total menor que o anterior: o acumulado recomecou.
-                        let base = if total.input + total.out < anterior.input + anterior.out {
-                            ModelTotals::default()
-                        } else {
-                            anterior
-                        };
-                        anterior = total;
-                        let delta = ModelTotals {
-                            input: total.input.saturating_sub(base.input),
-                            out: total.out.saturating_sub(base.out),
-                            cache_read: total.cache_read.saturating_sub(base.cache_read),
-                            cache_create: total.cache_create.saturating_sub(base.cache_create),
-                        };
-                        if delta.input + delta.out + delta.cache_read + delta.cache_create == 0 {
-                            continue;
-                        }
-                        let day = agg.days.entry(date).or_default();
-                        let nome = modelo.clone().unwrap_or_else(|| "codex".to_string());
-                        let m = day.models.entry(nome).or_default();
-                        m.input += delta.input;
-                        m.out += delta.out;
-                        m.cache_read += delta.cache_read;
-                        m.cache_create += delta.cache_create;
-                        if let Some(p) = &proj {
-                            day.projects.entry(p.clone()).or_default().tokens +=
-                                delta.input + delta.out;
-                        }
-                    }
-                    _ => {}
+                if let Some(nome) = ferramenta(payload) {
+                    leitura.eventos.push(evento(Tipo::Ferramenta(nome)));
                 }
             }
+            "event_msg" => match payload.get("type").and_then(Value::as_str).unwrap_or("") {
+                "item_completed" => {
+                    let tipo = payload
+                        .get("item")
+                        .and_then(|i| i.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if tipo == "UserMessage" || tipo == "AgentMessage" {
+                        leitura.eventos.push(evento(Tipo::Mensagem {
+                            usuario: tipo == "UserMessage",
+                        }));
+                    }
+                }
+                "token_count" => {
+                    let Some(uso) = payload.get("info").and_then(|i| i.get("total_token_usage"))
+                    else {
+                        continue;
+                    };
+                    let cache_leitura = num(uso, "cached_input_tokens");
+                    let cache_escrita = num(uso, "cache_write_input_tokens");
+                    let total = Tokens4 {
+                        entrada: num(uso, "input_tokens")
+                            .saturating_sub(cache_leitura + cache_escrita),
+                        saida: num(uso, "output_tokens"),
+                        cache_leitura,
+                        cache_escrita,
+                    };
+                    // Total menor que o anterior: o acumulado recomecou.
+                    let base = if total.entrada + total.saida < anterior.entrada + anterior.saida {
+                        Tokens4::default()
+                    } else {
+                        anterior
+                    };
+                    anterior = total;
+                    let delta = total.menos(&base);
+                    if delta.total() == 0 {
+                        continue;
+                    }
+                    leitura.eventos.push(evento(Tipo::Tokens {
+                        modelo: modelo.clone().unwrap_or_else(|| "codex".to_string()),
+                        t: delta,
+                    }));
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
-    agg
+    if let (Some(ts), false) = (inicio, leitura.eventos.is_empty()) {
+        leitura.sessoes.push(Sessao {
+            id: id.to_string(),
+            ts,
+            projeto: proj.unwrap_or_default(),
+        });
+    }
+    leitura
 }
 
 fn list_jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -255,133 +201,16 @@ fn list_jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn collect_from_dir(root: &Path, conta: Option<&str>) -> Value {
-    let started = Instant::now();
-    let mut files = Vec::new();
-    list_jsonl_files(root, &mut files);
-    let mut reparsed = 0usize;
-
-    let mut cache = FILE_CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for path in &files {
-        let Ok(meta) = fs::metadata(path) else {
-            continue;
-        };
-        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        let size = meta.len();
-        let fresh = cache
-            .get(path)
-            .is_some_and(|entry| entry.mtime == mtime && entry.size == size);
-        if fresh {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        cache.insert(
-            path.clone(),
-            CacheEntry {
-                mtime,
-                size,
-                agg: parse_rollout(&text),
-            },
-        );
-        reparsed += 1;
-    }
-    cache.retain(|path, _| files.contains(path));
-
-    let mut days: HashMap<String, DayStats> = HashMap::new();
-    let mut sessions: Vec<Value> = Vec::new();
-    for path in &files {
-        let Some(entry) = cache.get(path) else {
-            continue;
-        };
-        if let Some(conta) = conta {
-            if entry.agg.owner.as_deref() != Some(conta) {
-                continue;
-            }
-        }
-        for (date, src) in &entry.agg.days {
-            let day = days.entry(date.clone()).or_default();
-            day.msgs += src.msgs;
-            day.user_msgs += src.user_msgs;
-            day.tools += src.tools;
-            for (model, totals) in &src.models {
-                let acc = day.models.entry(model.clone()).or_default();
-                acc.input += totals.input;
-                acc.out += totals.out;
-                acc.cache_read += totals.cache_read;
-                acc.cache_create += totals.cache_create;
-            }
-            for (name, count) in &src.tools_by_name {
-                *day.tools_by_name.entry(name.clone()).or_default() += count;
-            }
-            for (name, proj) in &src.projects {
-                let acc = day.projects.entry(name.clone()).or_default();
-                acc.msgs += proj.msgs;
-                acc.tokens += proj.tokens;
-            }
-        }
-        // Sessao sem nenhuma atividade (aberta e fechada) nao conta.
-        if entry.agg.days.is_empty() {
-            continue;
-        }
-        if let Some(ts) = &entry.agg.first_ts {
-            if let Some(date) = local_date(ts) {
-                let hour = DateTime::parse_from_rfc3339(ts)
-                    .map(|value| value.with_timezone(&Local).hour())
-                    .unwrap_or(0);
-                days.entry(date.clone()).or_default().sessions += 1;
-                sessions.push(json!({ "date": date, "hour": hour }));
-            }
-        }
-    }
-    drop(cache);
-
-    let mut days_arr: Vec<Value> = days
-        .into_iter()
-        .map(|(date, day)| {
-            let mut value = serde_json::to_value(&day).unwrap_or_else(|_| json!({}));
-            value["date"] = Value::String(date);
-            value
-        })
-        .collect();
-    days_arr.sort_by(|a, b| {
-        a["date"]
-            .as_str()
-            .unwrap_or("")
-            .cmp(b["date"].as_str().unwrap_or(""))
-    });
-
-    json!({
-        "generatedAt": Local::now().to_rfc3339(),
-        "days": days_arr,
-        "sessions": sessions,
-        "files": files.len(),
-        "reparsed": reparsed,
-        "parseMs": started.elapsed().as_millis() as u64,
-    })
-}
-
-/// Estatisticas locais do Codex CLI. `conta` filtra pelo `account_id` da conta
-/// dona de cada sessao (`None` = todas).
-pub(crate) fn collect_stats(conta: Option<&str>) -> Value {
-    let Some(root) = sessions_dir() else {
-        return json!({ "error": "Não foi possível localizar a pasta do usuário." });
-    };
-    collect_from_dir(&root, conta)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn linha(v: Value) -> String {
         v.to_string()
     }
 
-    fn rollout(conta: &str, cwd: &str) -> String {
+    pub(crate) fn rollout(conta: &str, cwd: &str) -> String {
         [
             linha(
                 json!({"timestamp":"2026-12-05T10:00:00Z","type":"session_meta","payload":{
@@ -422,36 +251,42 @@ mod tests {
     }
 
     #[test]
-    fn parse_rollout_agrega_tokens_ferramentas_projeto_e_conta() {
-        let agg = parse_rollout(&rollout("acc-1", "/home/eu/api"));
-        assert_eq!(agg.owner.as_deref(), Some("acc-1"));
-        let day = agg.days.values().next().expect("um dia");
-        assert_eq!(day.msgs, 2);
-        assert_eq!(day.user_msgs, 1);
-        assert_eq!(day.tools, 2);
-        assert_eq!(day.tools_by_name["exec"], 1);
-        let m = day.models["gpt-6.2-sol"];
-        assert_eq!((m.input, m.out, m.cache_read), (600, 80, 900));
-        assert_eq!(day.projects["api"].tokens, 680);
-        assert_eq!(day.projects["api"].msgs, 2);
+    fn le_tokens_ferramentas_projeto_e_conta() {
+        let l = ler(&rollout("acc-1", "/home/eu/api"), "r1");
+        assert_eq!(l.dono.as_deref(), Some("acc-1"));
+        assert_eq!(l.sessoes.len(), 1);
+        assert_eq!(l.sessoes[0].projeto, "api");
+        let msgs = l
+            .eventos
+            .iter()
+            .filter(|e| matches!(e.tipo, Tipo::Mensagem { .. }))
+            .count();
+        let tools = l
+            .eventos
+            .iter()
+            .filter(|e| matches!(e.tipo, Tipo::Ferramenta(_)))
+            .count();
+        assert_eq!((msgs, tools), (2, 2));
+        let mut soma = Tokens4::default();
+        for e in &l.eventos {
+            if let Tipo::Tokens { modelo, t } = &e.tipo {
+                assert_eq!(modelo, "gpt-6.2-sol");
+                soma.somar(t);
+            }
+        }
+        assert_eq!(
+            (soma.entrada, soma.saida, soma.cache_leitura),
+            (600, 80, 900)
+        );
+        assert!(l.eventos.iter().all(|e| e.projeto == "api"));
     }
 
     #[test]
-    fn collect_filtra_pela_conta() {
-        let dir = std::env::temp_dir().join(format!("codex-local-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let pasta = dir.join("2026").join("12").join("05");
-        fs::create_dir_all(&pasta).unwrap();
-        fs::write(pasta.join("rollout-a.jsonl"), rollout("acc-1", "/p/api")).unwrap();
-        fs::write(pasta.join("rollout-b.jsonl"), rollout("acc-2", "/p/web")).unwrap();
-
-        let todas = collect_from_dir(&dir, None);
-        assert_eq!(todas["sessions"].as_array().unwrap().len(), 2);
-        let so_uma = collect_from_dir(&dir, Some("acc-2"));
-        assert_eq!(so_uma["sessions"].as_array().unwrap().len(), 1);
-        let projetos = &so_uma["days"][0]["projects"];
-        assert!(projetos.get("web").is_some());
-        assert!(projetos.get("api").is_none());
-        let _ = fs::remove_dir_all(&dir);
+    fn sessao_sem_atividade_nao_conta() {
+        let so_meta = linha(
+            json!({"timestamp":"2026-12-05T10:00:00Z","type":"session_meta","payload":{
+            "timestamp":"2026-12-05T10:00:00Z","cwd":"/p","creator_account_id":"a"}}),
+        );
+        assert!(ler(&so_meta, "r").sessoes.is_empty());
     }
 }

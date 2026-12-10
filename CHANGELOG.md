@@ -30,6 +30,21 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 ## [Não lançado]
 
 ### Adicionado
+- Dashboards: filtro de período com 24h, 7 dias, 30 dias, 90 dias, 1 ano, "Tudo" ou um intervalo personalizado com data e hora; até 2 dias, o gráfico de modelos mostra barras por hora.
+- Dashboards: opção "Incluir cache" no gráfico de modelos, para somar os tokens de cache (lido e criado) à entrada e à saída.
+- Configurações › Histórico: tempo de retenção das métricas dos Dashboards em dias (padrão: 1 ano; 0 = sem limite), espaço usado em disco e botão para reimportar dos transcripts.
+
+### Alterado
+- Dashboards: Claude, Codex e Gemini agora abrem bem mais rápido; o uso é contado em segundo plano e guardado num banco local, em vez de reler todos os arquivos a cada abertura.
+- Dashboards: na primeira abertura após a atualização, o histórico que já existe na máquina é importado em segundo plano e o progresso aparece no rodapé.
+- Dashboards: o histórico deixa de sumir quando o Claude Code apaga os transcripts antigos (depois de ~30 dias).
+
+### Corrigido
+- Dashboard Claude: nos dias vindos do resumo antigo do Claude Code, os tokens de cache não são mais contados como saída.
+
+## [0.2.85] - 2026-12-10
+
+### Adicionado
 - Uso atual: o histórico dos gráficos agora fica gravado em disco e não se perde mais ao fechar ou atualizar o app (o histórico das últimas 5h que estava só em memória é descartado uma única vez, nesta atualização).
 - Uso atual: filtro de período nos gráficos (5h, 24h, 7 dias, 30 dias, 90 dias, 1 ano ou um intervalo personalizado); por padrão, a sessão mostra 5h e a semanal 7 dias.
 - Uso atual: os períodos em que o app ficou fechado aparecem como um vão no gráfico, em vez de uma linha ligando os pontos.

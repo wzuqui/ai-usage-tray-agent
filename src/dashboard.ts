@@ -1,6 +1,7 @@
-// Dashboards locais de uso (Claude Code, Codex CLI e Gemini CLI), renderizados a
-// partir dos transcripts locais via IPC (`get_stats` / `get_codex_local_stats` /
-// `get_gemini_stats`). Os três vivem como seções da tela Dashboards (ver
+// Dashboards locais de uso (Claude Code, Codex CLI e Gemini CLI), via IPC
+// (`get_stats` / `get_codex_local_stats` / `get_gemini_stats`). O backend conta os
+// transcripts locais num banco de métricas (metricas.rs) e devolve o período
+// pedido já somado, por hora (até 2 dias) ou por dia. Os três vivem como seções da tela Dashboards (ver
 // dashboards.ts) e têm as mesmas abas (Visão Geral, Modelos, Ferramentas,
 // Projetos) e, com 2 ou mais contas no provedor, o seletor de conta.
 // A fábrica `createLocalDashboard` concentra toda a lógica de cards, heatmap,
@@ -10,7 +11,7 @@ import { animaTrocaDeAba } from "./anima";
 import { invoke } from "./ipc";
 import { escapeHtml } from "./usage-format";
 import { criaSeletorConta, rotuloConta, TODAS, type ContaOpcao, type SeletorConta } from "./conta-select";
-import { CUSTOM_LABEL, dkey, dayLabel, fmtShort, normalizeRange, placeFixed, setOn } from "./chart-utils";
+import { CUSTOM_LABEL, dkey, dayLabel, normalizeRange, placeFixed, setOn } from "./chart-utils";
 
 interface ModelTotals {
   in: number;
@@ -22,6 +23,7 @@ interface ProjStats {
   msgs: number;
   tokens: number;
 }
+/// Um balde do período: `date` = "AAAA-MM-DD" (por dia) ou "AAAA-MM-DDTHH" (por hora).
 interface DayStats {
   date: string;
   msgs: number;
@@ -32,16 +34,25 @@ interface DayStats {
   toolsByName?: Record<string, number>;
   projects?: Record<string, ProjStats>;
 }
-interface SessionEntry {
-  date: string;
-  hour: number | null;
+interface Importacao {
+  concluida: boolean;
+  rodando: boolean;
+  feitos: number;
+  total: number;
 }
-// Campos extras do payload (parseMs, files, reparsed, baseline) são ignorados
-// pela UI; só declaramos o que render() consome.
 interface Stats {
   generatedAt: string;
+  granularidade: "hora" | "dia";
+  de: number;
+  ate: number;
   days: DayStats[];
-  sessions: SessionEntry[];
+  sessoes: number;
+  /// Inícios de sessão por hora do dia (0–23, fuso local), no período.
+  sessoesPorHora: number[];
+  /// Totais dos últimos 30 dias (cards da tela Dashboards), independentes do período.
+  resumo30: { tokens: number; mensagens: number; sessoes: number; modelo: string | null };
+  importacao: Importacao;
+  erro?: string | null;
   error?: string;
   /// Contas do seletor e a chave da que foi usada (`null` = todas). Só nos
   /// provedores com várias contas (Claude e Codex).
@@ -53,6 +64,7 @@ interface ModelTotal {
   name: string;
   in: number;
   out: number;
+  cache: number;
   total: number;
 }
 interface ChartSeries {
@@ -110,6 +122,43 @@ export interface LocalDashboardController {
 // ciano, rosa, cinza) — antes era um degradê de azul, com pouco contraste entre
 // modelos adjacentes no gráfico empilhado.
 const PALETTE = ["#4c8dff", "#e0816f", "#7fc99a", "#c9a0f0", "#e6c34a", "#5bd1d4", "#f08fb0", "#9aa0a6"];
+
+const HORA_MS = 3_600_000;
+const DIA_MS = 24 * HORA_MS;
+/// Preferência "Incluir cache" do gráfico de modelos (vale para os três provedores).
+const CHAVE_CACHE = "dashboards.incluirCache";
+
+/// Date → "AAAA-MM-DDTHH" (balde por hora, fuso local).
+const hkey = (d: Date): string => dkey(d) + "T" + String(d.getHours()).padStart(2, "0");
+
+/// Rótulo de um balde: "5 de dez." ou "5 de dez. 14h".
+function bucketLabel(key: string): string {
+  return key.length > 10 ? dayLabel(key.slice(0, 10)) + " " + Number(key.slice(11, 13)) + "h" : dayLabel(key);
+}
+
+/// Junta os baldes por hora em baldes por dia (heatmap, dias ativos, sequências).
+function porDia(days: DayStats[]): DayStats[] {
+  if (!days.some((d) => d.date.length > 10)) return days;
+  const m = new Map<string, DayStats>();
+  for (const d of days) {
+    const k = d.date.slice(0, 10);
+    const a = m.get(k);
+    if (!a) { m.set(k, { ...d, date: k, models: { ...d.models } }); continue; }
+    a.msgs += d.msgs; a.userMsgs += d.userMsgs; a.tools += d.tools; a.sessions += d.sessions;
+    for (const [mod, v] of Object.entries(d.models)) {
+      const t = (a.models[mod] = { ...(a.models[mod] ?? { in: 0, out: 0, cacheRead: 0, cacheCreate: 0 }) });
+      t.in += v.in; t.out += v.out; t.cacheRead += v.cacheRead; t.cacheCreate += v.cacheCreate;
+    }
+  }
+  return [...m.values()];
+}
+
+/// "AAAA-MM-DDTHH:MM" (datetime-local) → "DD/MM HH:MM".
+function fmtDataHora(v: string): string {
+  const [d, h] = v.split("T");
+  const [, m, dd] = d.split("-");
+  return dd + "/" + m + (h ? " " + h : "");
+}
 
 export function abbr(n: number): string {
   if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
@@ -171,6 +220,8 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   let customTo = "";
   let customOpen = false; // popover de datas aberto (independe do range aplicado)
   let tab = "geral";
+  let incluirCache = localStorage.getItem(CHAVE_CACHE) === "1";
+  let recarga: number | undefined;
   let CHART_SERIES: ChartSeries[] = [];
   let initialized = false;
   /// Conta mostrada (`TODAS` = todas). Começa em todas.
@@ -188,44 +239,54 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     return normalizeRange(customFrom, customTo);
   }
 
-  function filtered(): { days: DayStats[]; sessions: SessionEntry[] } {
-    let days = DATA!.days;
-    let sessions = DATA!.sessions;
+  /// Período pedido ao backend, em ms. Presets em dias contam o dia de hoje
+  /// inteiro (7d = hoje e os 6 dias antes); 24h = as últimas 24 horas.
+  function periodo(): { de: number; ate: number } {
+    const agora = Date.now();
     if (range === "custom") {
       const { from, to } = customRange();
-      if (from) { days = days.filter((d) => d.date >= from); sessions = sessions.filter((s) => s.date >= from); }
-      if (to) { days = days.filter((d) => d.date <= to); sessions = sessions.filter((s) => s.date <= to); }
-    } else {
-      const cut = new Date();
-      cut.setDate(cut.getDate() - (Number(range) - 1));
-      const cutKey = dkey(cut);
-      days = days.filter((d) => d.date >= cutKey);
-      sessions = sessions.filter((s) => s.date >= cutKey);
+      const de = from ? new Date(from).getTime() : 0;
+      const ate = to ? new Date(to).getTime() + 59_999 : agora;
+      return { de: Math.min(de, ate), ate };
     }
-    return { days, sessions };
+    if (range === "24h") return { de: agora - DIA_MS, ate: agora };
+    if (range === "tudo") return { de: 0, ate: agora };
+    const ini = new Date();
+    ini.setHours(0, 0, 0, 0);
+    ini.setDate(ini.getDate() - (Number(range) - 1));
+    return { de: ini.getTime(), ate: agora };
   }
 
+  /// Tokens de um modelo no gráfico: entrada + saída, mais o cache se marcado.
+  const tokensDe = (v: ModelTotals): number =>
+    v.in + v.out + (incluirCache ? v.cacheRead + v.cacheCreate : 0);
+
   function modelTotals(days: DayStats[]): ModelTotal[] {
-    const totals: Record<string, { in: number; out: number }> = {};
+    const totals: Record<string, ModelTotals> = {};
     for (const d of days) for (const [m, v] of Object.entries(d.models)) {
-      const t = (totals[m] ??= { in: 0, out: 0 });
-      t.in += v.in; t.out += v.out;
+      const t = (totals[m] ??= { in: 0, out: 0, cacheRead: 0, cacheCreate: 0 });
+      t.in += v.in; t.out += v.out; t.cacheRead += v.cacheRead; t.cacheCreate += v.cacheCreate;
     }
     return Object.entries(totals)
-      .map(([model, v]) => ({ model, name: opts.friendlyModel(model), in: v.in, out: v.out, total: v.in + v.out }))
+      .map(([model, v]) => ({
+        model, name: opts.friendlyModel(model), in: v.in, out: v.out,
+        cache: v.cacheRead + v.cacheCreate, total: tokensDe(v),
+      }))
       .sort((a, b) => b.total - a.total);
   }
 
-  function renderCards(days: DayStats[], sessions: SessionEntry[]): void {
-    const models = modelTotals(days);
+  function renderCards(days: DayStats[]): void {
+    // Os cards contam entrada + saída (sem cache), como os cards do topo.
+    const models = modelTotals(days).map((m) => ({ ...m, total: m.in + m.out })).sort((a, b) => b.total - a.total);
     const totalTokens = models.reduce((s, m) => s + m.total, 0);
-    const activeDays = days.filter((d) => d.msgs > 0 || d.sessions > 0).length;
-    const st = streaks(days);
-    const hours: Record<string, number> = {};
-    for (const s of sessions) if (s.hour !== null) hours[s.hour] = (hours[s.hour] ?? 0) + 1;
-    const peak = Object.entries(hours).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "–";
+    const diarios = porDia(days);
+    const activeDays = diarios.filter((d) => d.msgs > 0 || d.sessions > 0).length;
+    const st = streaks(diarios);
+    const horas = DATA!.sessoesPorHora ?? [];
+    const maxHora = Math.max(0, ...horas);
+    const peak = maxHora > 0 ? horas.indexOf(maxHora) + "h" : "–";
     const cards: [string, string][] = [
-      ["Sessões", int(sessions.length)],
+      ["Sessões", int(DATA!.sessoes ?? 0)],
       ["Mensagens", int(days.reduce((s, d) => s + d.msgs, 0))],
       ["Total de tokens", abbr(totalTokens)],
       ["Dias ativos", int(activeDays)],
@@ -239,7 +300,8 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       .join("");
   }
 
-  function renderHeat(days: DayStats[]): void {
+  function renderHeat(baldes: DayStats[]): void {
+    const days = porDia(baldes);
     const byDate = new Map(days.map((d) => [d.date, d]));
     const max = Math.max(1, ...days.map((d) => d.msgs));
     const end = new Date(dkey(new Date()) + "T12:00:00"); // hoje ao meio-dia: garante a célula do dia atual
@@ -273,19 +335,32 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     // ponto), com altura fixa: o gráfico não cresce junto com a janela e a seção
     // mantém a altura fixa da tela Dashboards (ver .dash-sec no CSS).
     const W = Math.max(480, Math.round(el("chart").clientWidth || 820)), H = 240, padL = 52, padB = 26, padT = 10;
-    // Span do eixo X: no range personalizado, fim/início = datas escolhidas; nos
-    // presets, fim = hoje (garante a barra do dia atual) e início = 1º dia com dados.
-    const cr = range === "custom" ? customRange() : { from: "", to: "" };
-    const end = new Date((cr.to || dkey(new Date())) + "T12:00:00");
-    const start = new Date((cr.from || days[0]?.date || dkey(end)) + "T12:00:00");
+    // Eixo X: todo o período pedido, uma barra por hora ou por dia. "Tudo" começa
+    // no primeiro balde com dados (o período vai da época até agora).
+    const porHora = DATA!.granularidade === "hora";
     const series: { date: string; models: Record<string, ModelTotals> }[] = [];
     const byDate = new Map(days.map((d) => [d.date, d]));
-    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-      const key = dkey(d);
-      series.push({ date: key, models: byDate.get(key)?.models ?? {} });
+    const de = Math.max(DATA!.de, days.length && range === "tudo" ? new Date(days[0].date.slice(0, 10) + "T00:00:00").getTime() : DATA!.de);
+    const fim = new Date(DATA!.ate);
+    if (porHora) {
+      const d = new Date(de);
+      d.setMinutes(0, 0, 0);
+      for (; d <= fim; d.setTime(d.getTime() + HORA_MS)) {
+        const key = hkey(d);
+        if (series[series.length - 1]?.date !== key) series.push({ date: key, models: byDate.get(key)?.models ?? {} });
+      }
+    } else {
+      const d = new Date(de);
+      d.setHours(12, 0, 0, 0);
+      fim.setHours(12, 0, 0, 0);
+      for (; d <= fim; d.setDate(d.getDate() + 1)) {
+        const key = dkey(d);
+        series.push({ date: key, models: byDate.get(key)?.models ?? {} });
+      }
     }
+    if (!series.length) series.push({ date: porHora ? hkey(fim) : dkey(fim), models: {} });
     const dayTotal = (s: { models: Record<string, ModelTotals> }) =>
-      Object.values(s.models).reduce((t, v) => t + v.in + v.out, 0);
+      Object.values(s.models).reduce((t, v) => t + tokensDe(v), 0);
     const maxY = Math.max(1, ...series.map(dayTotal));
     const innerW = W - padL - 8;
     const step = innerW / series.length;
@@ -295,7 +370,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     CHART_SERIES = series.map((s) => ({
       date: s.date,
       rows: Object.entries(s.models)
-        .map(([m, v]) => ({ name: opts.friendlyModel(m), color: color.get(m) ?? "#6e7681", val: v.in + v.out }))
+        .map(([m, v]) => ({ name: opts.friendlyModel(m), color: color.get(m) ?? "#6e7681", val: tokensDe(v) }))
         .filter((r) => r.val > 0)
         .sort((a, b) => b.val - a.val),
     }));
@@ -314,7 +389,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       // base da pilha = modelo com mais tokens no range (igual ao app)
       const entries = Object.entries(s.models).sort((a, b) => order(a[0]) - order(b[0]));
       for (const [m, v] of entries) {
-        const val = v.in + v.out;
+        const val = tokensDe(v);
         if (!val) continue;
         const h = (val / maxY) * (H - padB - padT);
         y -= h;
@@ -329,7 +404,8 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     const every = Math.max(1, Math.floor(series.length / 6));
     series.forEach((s, i) => {
       if (i % every !== 0) return;
-      axis += '<text x="' + (padL + i * step) + '" y="' + (H - 8) + '">' + dayLabel(s.date) + "</text>";
+      const rot = porHora ? (s.date.endsWith("T00") || i === 0 ? bucketLabel(s.date) : Number(s.date.slice(11)) + "h") : dayLabel(s.date);
+      axis += '<text x="' + (padL + i * step) + '" y="' + (H - 8) + '">' + rot + "</text>";
     });
 
     const svgId = p + "chartsvg";
@@ -351,7 +427,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       hl.setAttribute("width", band.getAttribute("width")!);
       hl.setAttribute("height", band.getAttribute("height")!);
       hl.setAttribute("visibility", "visible");
-      tip.innerHTML = '<div class="th">' + dayLabel(s.date) + "</div>" +
+      tip.innerHTML = '<div class="th">' + bucketLabel(s.date) + "</div>" +
         s.rows.map((r) => '<div class="tr"><span class="dot" style="background:' + r.color + '"></span>' +
           escapeHtml(r.name) + "<b>" + abbr(r.val) + "</b></div>").join("");
       tip.classList.remove("hide");
@@ -363,7 +439,8 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     el("legend").innerHTML = models.map((m, i) =>
       '<div class="lrow"><div class="dot" style="background:' + PALETTE[i % PALETTE.length] + '"></div>' +
       "<div>" + escapeHtml(m.name) + "</div>" +
-      '<div class="io">' + abbr(m.in) + " in · " + abbr(m.out) + " out</div>" +
+      '<div class="io">' + abbr(m.in) + " in · " + abbr(m.out) + " out" +
+      (incluirCache ? " · " + abbr(m.cache) + " cache" : "") + "</div>" +
       '<div class="pct">' + ((m.total / grand) * 100).toFixed(1) + "%</div></div>"
     ).join("");
   }
@@ -401,16 +478,21 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   function render(): void {
     if (!DATA) return;
     el("range-custom").classList.toggle("hide", !customOpen);
-    const f = filtered();
+    const days = DATA.days;
     el("view-geral").classList.toggle("hide", tab !== "geral");
     el("view-modelos").classList.toggle("hide", tab !== "modelos");
     el("view-ferramentas").classList.toggle("hide", tab !== "ferramentas");
     el("view-projetos").classList.toggle("hide", tab !== "projetos");
-    if (tab === "geral") { renderCards(f.days, f.sessions); renderHeat(f.days); }
-    else if (tab === "modelos") renderChart(f.days);
-    else if (tab === "ferramentas") renderTools(f.days);
-    else if (tab === "projetos") renderProjects(f.days);
-    el("foot").textContent = "Atualizado " + new Date(DATA.generatedAt).toLocaleTimeString("pt-BR");
+    if (tab === "geral") { renderCards(days); renderHeat(days); }
+    else if (tab === "modelos") renderChart(days);
+    else if (tab === "ferramentas") renderTools(days);
+    else if (tab === "projetos") renderProjects(days);
+    const imp = DATA.importacao;
+    const importando = imp && !imp.concluida
+      ? " · Importando o histórico dos transcripts… " + (imp.total ? Math.floor((imp.feitos / imp.total) * 100) : 0) + "%"
+      : "";
+    el("foot").textContent = "Atualizado " + new Date(DATA.generatedAt).toLocaleTimeString("pt-BR") + importando +
+      (DATA.erro ? " · " + DATA.erro : "");
   }
 
   function publicaResumo(resumo: ResumoDashboard | null, erro?: string): void {
@@ -419,18 +501,14 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   }
 
   function resumo30(dados: Stats): ResumoDashboard {
-    const cut = new Date();
-    cut.setDate(cut.getDate() - 29);
-    const cutKey = dkey(cut);
-    const days = dados.days.filter((d) => d.date >= cutKey);
-    const models = modelTotals(days);
     const contas = dados.contas ?? [];
     const escolhida = dados.conta ? contas.find((c) => c.chave === dados.conta) : undefined;
+    const r = dados.resumo30;
     return {
-      tokens: models.reduce((s, m) => s + m.total, 0),
-      mensagens: days.reduce((s, d) => s + d.msgs, 0),
-      sessoes: dados.sessions.filter((s) => s.date >= cutKey).length,
-      modelo: models[0]?.name ?? null,
+      tokens: r?.tokens ?? 0,
+      mensagens: r?.mensagens ?? 0,
+      sessoes: r?.sessoes ?? 0,
+      modelo: r?.modelo ? opts.friendlyModel(r.modelo) : null,
       contas: contas.length,
       conta: escolhida ? rotuloConta(escolhida) : null,
     };
@@ -438,12 +516,12 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
 
   async function load(): Promise<void> {
     const seq = ++loadSeq;
-    // Primeira carga: o backend pode levar vários segundos lendo os transcripts
-    // (o cache por arquivo ainda está frio). Sem aviso, a seção fica em branco.
-    if (!DATA) el("foot").textContent = "Carregando… (a primeira leitura dos arquivos locais pode demorar)";
+    window.clearTimeout(recarga);
+    if (!DATA) el("foot").textContent = "Carregando…";
     let dados: Stats;
     try {
-      dados = await invoke<Stats>(opts.cmd, opts.contas ? { conta } : undefined);
+      const { de, ate } = periodo();
+      dados = await invoke<Stats>(opts.cmd, opts.contas ? { conta, de, ate } : { de, ate });
     } catch (e) {
       if (seq !== loadSeq) return;
       const msg = e instanceof Error ? e.message : String(e);
@@ -465,22 +543,27 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     }
     publicaResumo(resumo30(DATA));
     render();
+    // Importação inicial em andamento (logo após a atualização): recarrega até
+    // terminar, para os números irem aparecendo.
+    if (DATA.importacao && !DATA.importacao.concluida) {
+      recarga = window.setTimeout(() => {
+        if (document.getElementById(opts.secId)?.offsetParent) void load();
+      }, 3000);
+    }
   }
 
   function prefillCustomInputs(): void {
     const from = el("range-from") as HTMLInputElement;
     const to = el("range-to") as HTMLInputElement;
-    const min = DATA?.days[0]?.date ?? "";
-    const max = dkey(new Date());
-    from.min = to.min = min;
-    from.max = to.max = max;
-    if (!to.value) to.value = max;
+    const local = (d: Date) => dkey(d) + "T" + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    const agora = new Date();
+    from.max = to.max = local(agora);
+    if (!to.value) to.value = local(agora);
     if (!from.value) {
       const d = new Date();
-      d.setDate(d.getDate() - 29);
-      let f = dkey(d);
-      if (min && f < min) f = min; // não sugerir antes do 1º dia com dados
-      from.value = f;
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - 6);
+      from.value = local(d);
     }
   }
 
@@ -528,13 +611,11 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
           return;
         }
         if (r === range) return;
-        animaTrocaDeAba(painelDash(), () => {
-          range = r;
-          customBtn.textContent = CUSTOM_LABEL;
-          setOn(".ranges", b);
-          setCustomOpen(false);
-          render();
-        });
+        range = r;
+        customBtn.textContent = CUSTOM_LABEL;
+        setOn(".ranges", b);
+        setCustomOpen(false);
+        void load();
       });
 
     const from = el("range-from") as HTMLInputElement;
@@ -544,16 +625,14 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
 
     (el("range-apply") as HTMLButtonElement).onclick = () => {
       if (!(from.value && to.value)) return;
-      animaTrocaDeAba(painelDash(), () => {
-        customFrom = from.value;
-        customTo = to.value;
-        range = "custom";
-        const { from: f, to: t } = customRange();
-        customBtn.textContent = fmtShort(f) + " – " + fmtShort(t);
-        setOn(".ranges", customBtn);
-        setCustomOpen(false);
-        render();
-      });
+      customFrom = from.value;
+      customTo = to.value;
+      range = "custom";
+      const { from: f, to: t } = customRange();
+      customBtn.textContent = fmtDataHora(f) + " – " + fmtDataHora(t);
+      setOn(".ranges", customBtn);
+      setCustomOpen(false);
+      void load();
     };
 
     document.addEventListener("mousedown", (e) => {
@@ -566,6 +645,14 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && customOpen) setCustomOpen(false);
     });
+
+    const cacheBox = el("cache-toggle") as HTMLInputElement;
+    cacheBox.checked = incluirCache;
+    cacheBox.onchange = () => {
+      incluirCache = cacheBox.checked;
+      localStorage.setItem(CHAVE_CACHE, incluirCache ? "1" : "0");
+      render();
+    };
 
     const heat = el("heat");
     const pill = byId("pill");
@@ -606,12 +693,12 @@ const claudeDashboard = createLocalDashboard({
   secId: "dash-claude",
   cmd: "get_stats",
   contas: true,
-  emptyNote: "Sem dados no período (esta visão usa só os transcripts dos últimos ~30 dias).",
+  emptyNote: "Sem dados no período.",
   friendlyModel: friendlyClaude,
 });
 
 /// Busca os dados pelo IPC e re-renderiza. Barata em chamadas repetidas (o
-/// backend mantém cache por arquivo), então pode ser chamada ao reabrir a view.
+/// backend consulta o banco de métricas), então pode ser chamada ao reabrir a view.
 export const loadDashboard = claudeDashboard.load;
 
 /// Liga os eventos da view do dashboard (uma vez) e dispara o primeiro load.

@@ -143,13 +143,17 @@
                   <button id="tab-projetos">Projetos</button>
                 </div>
                 <div class="ranges">
-                  <button data-r="30" class="on">30d</button>
+                  <button data-r="24h">24h</button>
                   <button data-r="7">7d</button>
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="90">90d</button>
+                  <button data-r="365">1 ano</button>
+                  <button data-r="tudo">Tudo</button>
                   <button data-r="custom">Personalizado</button>
                   <div class="range-custom hide" id="range-custom">
-                    <input type="date" id="range-from" aria-label="Data inicial" />
+                    <input type="datetime-local" id="range-from" aria-label="Data inicial" />
                     <span>até</span>
-                    <input type="date" id="range-to" aria-label="Data final" />
+                    <input type="datetime-local" id="range-to" aria-label="Data final" />
                     <button type="button" id="range-apply" class="rc-btn rc-apply">Aplicar</button>
                   </div>
                 </div>
@@ -161,6 +165,7 @@
               </div>
 
               <div id="view-modelos" class="hide">
+                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="cache-toggle"> Incluir cache</label>
                 <div id="chart"></div>
                 <div class="legend" id="legend"></div>
               </div>
@@ -206,13 +211,17 @@
                   <button id="codexl-tab-projetos">Projetos</button>
                 </div>
                 <div class="ranges codexl-ranges">
-                  <button data-r="30" class="on">30d</button>
+                  <button data-r="24h">24h</button>
                   <button data-r="7">7d</button>
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="90">90d</button>
+                  <button data-r="365">1 ano</button>
+                  <button data-r="tudo">Tudo</button>
                   <button data-r="custom">Personalizado</button>
                   <div class="range-custom hide" id="codexl-range-custom">
-                    <input type="date" id="codexl-range-from" aria-label="Data inicial" />
+                    <input type="datetime-local" id="codexl-range-from" aria-label="Data inicial" />
                     <span>até</span>
-                    <input type="date" id="codexl-range-to" aria-label="Data final" />
+                    <input type="datetime-local" id="codexl-range-to" aria-label="Data final" />
                     <button type="button" id="codexl-range-apply" class="rc-btn rc-apply">Aplicar</button>
                   </div>
                 </div>
@@ -224,6 +233,7 @@
               </div>
 
               <div id="codexl-view-modelos" class="hide">
+                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="codexl-cache-toggle"> Incluir cache</label>
                 <div id="codexl-chart"></div>
                 <div class="legend" id="codexl-legend"></div>
               </div>
@@ -261,13 +271,17 @@
                   <button id="gemini-tab-projetos">Projetos</button>
                 </div>
                 <div class="ranges gemini-ranges">
-                  <button data-r="30" class="on">30d</button>
+                  <button data-r="24h">24h</button>
                   <button data-r="7">7d</button>
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="90">90d</button>
+                  <button data-r="365">1 ano</button>
+                  <button data-r="tudo">Tudo</button>
                   <button data-r="custom">Personalizado</button>
                   <div class="range-custom hide" id="gemini-range-custom">
-                    <input type="date" id="gemini-range-from" aria-label="Data inicial" />
+                    <input type="datetime-local" id="gemini-range-from" aria-label="Data inicial" />
                     <span>até</span>
-                    <input type="date" id="gemini-range-to" aria-label="Data final" />
+                    <input type="datetime-local" id="gemini-range-to" aria-label="Data final" />
                     <button type="button" id="gemini-range-apply" class="rc-btn rc-apply">Aplicar</button>
                   </div>
                 </div>
@@ -279,6 +293,7 @@
               </div>
 
               <div id="gemini-view-modelos" class="hide">
+                <label class="dash-cache" title="Somar o cache (lido e criado) aos tokens do gráfico e da legenda"><input type="checkbox" id="gemini-cache-toggle"> Incluir cache</label>
                 <div id="gemini-chart"></div>
                 <div class="legend" id="gemini-legend"></div>
               </div>
@@ -368,6 +383,21 @@
                 </div>
                 <div class="field">
                   <button type="button" class="btn" id="set-histLimpar">Apagar histórico</button>
+                </div>
+
+                <h3 class="settings-sub">Métricas dos Dashboards</h3>
+                <div class="field">
+                  <label for="set-histDashDias">Guardar por (dias)</label>
+                  <input type="number" id="set-histDashDias" min="0" max="3650" step="1">
+                  <div class="desc">Tokens, mensagens, ferramentas e sessões do Claude, Codex e Gemini, contados dos transcripts locais. 0 = sem limite. O que for mais antigo que isso é apagado automaticamente.</div>
+                </div>
+                <div class="field">
+                  <div class="desc" id="set-histDashInfo"></div>
+                  <div id="set-histDashErro" class="field-warn" hidden></div>
+                </div>
+                <div class="field">
+                  <button type="button" class="btn" id="set-histReimportar">Reimportar dos transcripts</button>
+                  <div class="desc">Apaga as métricas e conta de novo a partir dos transcripts que ainda existem na máquina. O que os CLIs já apagaram não volta.</div>
                 </div>
               </div>
 

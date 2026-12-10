@@ -576,6 +576,8 @@ svg text { fill: #9a968d; font-size: 11px; }
 .stab.on { display: block; }
 .hint { color: #9a968d; font-size: 13px; margin: 0 0 14px; }
 .field { margin-bottom: 16px; }
+.settings-sub { font-size: 15px; font-weight: 600; color: #e8e6e1; margin: 26px 0 12px; padding-top: 18px; border-top: 1px solid #34322d; }
+.dash-cache { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: #9a968d; cursor: pointer; user-select: none; }
 .field > label:not(.check) { display: block; font-size: 14px; color: #c9c5bc; margin-bottom: 6px; }
 .field .desc { color: #807c74; font-size: 12.5px; margin-top: 5px; }
 .req { color: #d97757; font-weight: 600; font-size: 12px; }

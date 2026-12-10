@@ -429,6 +429,9 @@ pub struct HistoricoConfig {
     pub gravar: bool,
     /// Por quantos dias guardar. 0 = sem limite.
     pub retencao_dias: u32,
+    /// Por quantos dias guardar as metricas dos Dashboards (tokens, mensagens,
+    /// ferramentas, sessoes). 0 = sem limite; padrao 1 ano.
+    pub retencao_dashboards_dias: u32,
 }
 
 /// Retencao padrao do historico: 1 ano.
@@ -441,6 +444,7 @@ impl Default for HistoricoConfig {
         Self {
             gravar: true,
             retencao_dias: HISTORICO_RETENCAO_PADRAO_DIAS,
+            retencao_dashboards_dias: HISTORICO_RETENCAO_PADRAO_DIAS,
         }
     }
 }
@@ -448,6 +452,9 @@ impl Default for HistoricoConfig {
 impl HistoricoConfig {
     pub fn normalizar(&mut self) {
         self.retencao_dias = self.retencao_dias.min(HISTORICO_RETENCAO_MAX_DIAS);
+        self.retencao_dashboards_dias = self
+            .retencao_dashboards_dias
+            .min(HISTORICO_RETENCAO_MAX_DIAS);
     }
 }
 
