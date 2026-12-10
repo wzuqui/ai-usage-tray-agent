@@ -132,6 +132,13 @@ export function fmtExact(iso: string): string {
   });
 }
 
+/// Dia curto ("12/03") de um instante em ms — rótulo do eixo X dos gráficos longos.
+export function fmtDia(ms: number): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
 /// Só o horário do reset, no fuso local: "14:29".
 export function fmtTime(iso: string): string {
   const d = new Date(iso);

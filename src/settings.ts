@@ -3,6 +3,7 @@
 // `save_settings`. Antes era um formulário servido por HTTP no navegador.
 import { invoke } from "@tauri-apps/api/core";
 import { animaTrocaDeAba } from "./anima";
+import { initHistoricoConfig, loadHistoricoConfig } from "./historico-config";
 import { escapeHtml } from "./usage-format";
 
 interface CodexConfig {
@@ -1083,6 +1084,7 @@ export async function loadSettings(): Promise<void> {
     preencherSessaoAuto("codex", data.sessaoAutoCodex);
     fillForm(data);
     void loadEnvioToggles();
+    void loadHistoricoConfig();
     void loadContas("codex");
     void loadContas("claude");
     $("settings-loading").hidden = true;
@@ -1495,6 +1497,7 @@ export function initSettings(): void {
   if (initialized) { void loadSettings(); return; }
   initialized = true;
 
+  initHistoricoConfig();
   document.querySelectorAll(".settings-tabs button").forEach((b) =>
     b.addEventListener("click", () => activateTab((b as HTMLElement).dataset.stab ?? "geral")));
 

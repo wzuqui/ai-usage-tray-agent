@@ -297,25 +297,52 @@ completa e a outra encolhe até virar resumo, com animação. Uma conta com erro
 container próprio, com a mensagem em vermelho.
 
 Abaixo de cada janela há um **mini gráfico de linha** com a evolução da
-porcentagem de uso ao longo das **últimas ~5 horas** (passe o mouse para ver o
-horário e o valor de cada ponto). O histórico é mantido **só em memória** pelo
-backend (um anel de amostras, uma por coleta, podado a 5h) e vai junto no
-`get_usage`; por ser em memória, ele **zera quando o app é fechado** e começa a
-preencher de novo nas próximas coletas — por isso a série semanal (7d), que varia
-pouco em 5h, aparece quase plana nessa janela.
+porcentagem de uso no período escolhido (passe o mouse para ver o horário e o valor
+de cada ponto). Por padrão, a sessão mostra as **últimas 5h** e a semanal os
+**últimos 7 dias**. Os períodos sem coleta (app fechado) aparecem como um **vão** na
+linha.
 
-No cabeçalho da página, uma pílula reúne dois controles:
+O histórico fica **gravado em disco** (ver "Histórico de uso" abaixo) e chega à tela
+pelo comando `get_usage_history`, separado do `get_usage`: a tela o rebusca a cada
+coleta nova, ao trocar o período e, no máximo, a cada minuto.
 
-- **Gráfico** (interruptor): mostra/oculta os mini gráficos. Ao **desligar**, o
-  backend **para de gravar e descarta** o histórico em memória (aparece um aviso de
-  perda de dados, com "Não perguntar novamente"). É persistido em
-  `providers`/`usoAtual.grafico` no `config.json` (gravado pelo comando
-  `set_usage_chart`, fora do auto-save das Configurações).
+No cabeçalho da página, uma pílula reúne os controles:
+
+- **Período**: `padrão` (5h na sessão, 7d na semanal), 5h, 24h, 7 dias, 30 dias,
+  90 dias, 1 ano ou **Personalizado** (início e fim). Vale para os dois gráficos e
+  fica guardado por navegador/janela (localStorage). Some com o gráfico desligado.
+- **Gráfico** (interruptor): mostra/oculta os mini gráficos. É **só visual** — não
+  apaga nem para de gravar o histórico (isso fica nas Configurações → **Histórico**).
+  No app, é persistido em `usoAtual.grafico` no `config.json` (comando
+  `set_usage_chart`, fora do auto-save das Configurações); na versão web, vale por
+  navegador (localStorage).
 - **Reordenar**: entra no modo de reordenação — os cards ganham uma alça e ficam
   **arrastáveis**; arraste um sobre o outro para trocar a ordem (cada provedor leva as
   contas dele junto). A ordem é gravada no `contas.json` e espelhada em
   `providers.ordem` do `config.json` (via `set_contas_ordem`), e vale também para o
-  **widget** e a **barra de tarefas**.
+  **widget** e a **barra de tarefas**. Não aparece na versão web (grava config).
+
+#### Histórico de uso
+
+A % de cada janela de cada conta é gravada num **banco de séries temporais embutido**
+([tsink](https://crates.io/crates/tsink), sem processo separado), na pasta
+`historico/` dentro da pasta de configuração do app:
+
+- **Grava só quando o valor muda**, mais um ponto a cada 10 min com o valor parado
+  (para distinguir "parado" de "app fechado"). Ao mudar, grava antes o valor anterior
+  no último instante em que foi visto, para o gráfico desenhar o degrau certo. Por
+  isso ocupa pouco: poucos MB por ano.
+- **Retenção configurável** (padrão **1 ano**; 7 dias a 2 anos ou sem limite) na aba
+  **Histórico** das Configurações, que também liga/desliga a gravação, mostra o espaço
+  em disco e tem o **Apagar histórico**. Reduzir a retenção apaga na hora o que ficou
+  de fora (com confirmação). Os ajustes ficam em `contas.json` (o formato do
+  `config.json` não pode mudar).
+- Para o gráfico, cada série é reduzida a ~240 pontos guardando o **mínimo e o
+  máximo** de cada faixa, para não sumir com picos nem com a queda do reset.
+- **Atualizações**: a pasta tem um `versao.json` com a versão do formato. Uma versão
+  futura que mude o formato migra os dados no primeiro boot; uma versão do app mais
+  antiga que o formato gravado não toca nos dados (o histórico fica desativado, com
+  aviso nas Configurações).
 
 Os dados vêm do comando `get_usage` (lê o mesmo snapshot do tray/barra, sem rede). Quando uma conta tem resets bônus disponíveis, um chip discreto aparece no cabeçalho do card e leva à tela **Resets**.
 
@@ -378,6 +405,9 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
 
 - **Geral**: `intervaloSegundos` e **Iniciar com o sistema** (autostart) — o
   autostart não fica no `config.json`, é gerenciado pelo `tauri-plugin-autostart`.
+- **Histórico**: **Gravar histórico de uso**, **Guardar por** (retenção) e **Apagar
+  histórico**, com o espaço ocupado em disco (ver "Histórico de uso"). Comandos
+  próprios (`get_historico`, `set_historico`, `limpar_historico`), fora do auto-save.
 - **Envio**: **Enviar ao Loki** geral (desligado = envio pausado, a mesma pausa da tela
   Envio de dados e do tray), **Enviar tokens por projeto** (ver "Tokens por projeto"),
   `usuario` (Nome de exibição), `loki.url` e o **Enviar ao Loki** por
@@ -899,7 +929,7 @@ Gemini:
 - Os ajustes do provedor (incluindo `enviarLoki`, `caminhoCli` opcional e `sessaoAuto`) ficam em
   `contas.json`; se uma versão anterior do app regravar o `contas.json`, o Gemini volta
   desligado (padrão seguro)
-- Ao trocar a **Cota acompanhada**, o histórico local de 5h é limpo; no Loki, o stream
+- Ao trocar a **Cota acompanhada**, o histórico de uso do Gemini é apagado; no Loki, o stream
   continua sob `ferramenta = "gemini"` com o campo `"grupo"` no payload JSON
 - A **reabertura automática** usa o modelo padrão do `agy` (sem fixar modelo no código) e
   remove a conversa criada via `agy conversations clean` (melhor esforço); se um disparo concluir sem abrir a
@@ -923,7 +953,7 @@ src/
   anima.ts            # animacoes compartilhadas de troca de tela/aba (altura do painel + fade do conteudo)
   tabs.ts             # pilula deslizante das barras de abas (um fundo por barra, que anda ate a aba clicada)
   envio.ts            # tela "Envio de dados" (pausa/envio por provedor, historico)
-  usage.ts            # tela "Uso atual" (consome get_usage; rebusca sozinha, sem botão manual)
+  usage.ts            # tela "Uso atual" (consome get_usage e get_usage_history; filtro de período)
   usage-sim.ts        # so' no `tauri dev`: cenarios simulados de contas para avaliar o layout do "Uso atual"
   usage-format.ts     # helpers de formatacao/icones compartilhados (uso, reset, cores)
   dashboards.ts       # tela "Dashboards": cards de resumo dos 3 provedores + uma secao (recolhivel) por provedor
@@ -939,6 +969,8 @@ src/
   update.ts           # janela de novidades do OTA (delta de versoes; get_changelog/install_update)
   claude-org.ts       # escolha da org do Claude na janela de login (claude_login_orgs/claude_select_org)
   settings.ts         # configuracoes com abas e auto-save (consome get_settings/save_settings)
+  historico-config.ts # aba "Histórico" das Configuracoes (get_historico/set_historico/limpar_historico)
+  confirmar.ts        # dialogo de confirmacao generico (#modal-overlay)
   widget.ts           # widget da area de trabalho (consome get_widget_state)
   widget-modos.ts     # modos de exibicao do widget ("minimo", "anelduplo") e pecas das varias contas
   vite-env.d.ts       # tipos do Vite (import.meta.env)
@@ -956,6 +988,7 @@ src-tauri/
     usage_dashboard.rs # coleta as estatisticas do dashboard (Claude, arquivos locais)
     codex_local_dashboard.rs # coleta as estatisticas do dashboard (Codex CLI, rollouts locais)
     gemini_dashboard.rs # coleta as estatisticas do dashboard (Gemini / agy, transcripts locais)
+    historico.rs       # historico de uso persistente (tsink em disco): grava, consulta e retencao
     tokens_projeto.rs  # tokens por provedor + conta + pasta, lidos dos transcripts locais (envio ao Loki)
     contas.rs          # varias contas por provedor: arquivos (principal no legado, extras em contas/),
                        # preferencias em contas.json, principal/remocao e dedupe por identidade

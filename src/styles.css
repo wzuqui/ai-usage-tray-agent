@@ -491,6 +491,19 @@ svg text { fill: #9a968d; font-size: 11px; }
    dois são segmentos alinhados dentro dela, separados por um divisor sutil. */
 .usage-head-actions { display: flex; align-items: center; gap: 6px; flex: none;
   background: #201f1c; border: 1px solid #34322d; border-radius: 999px; padding: 10px 14px; }
+/* Versão web: "Reordenar" grava no config (comando não publicado pelo servidor
+   HTTP), então some junto com o divisor dele. Período e Gráfico ficam (por navegador). */
+.modo-web .usage-reorder-btn, .modo-web .usage-divider-reorder { display: none; }
+/* Filtro de período dos gráficos (primeiro segmento da pílula). */
+.usage-periodo { display: inline-flex; align-items: center; gap: 6px; }
+.usage-periodo.off { display: none; }
+.usage-periodo select { width: auto; background-color: transparent; border: none; color: #9a968d;
+  font: inherit; font-size: 13px; padding: 6px 30px 6px 12px; border-radius: 999px; cursor: pointer; }
+.usage-periodo select:hover { background-color: #2e2d29; color: #c9c5bc; }
+.usage-periodo-custom { display: inline-flex; align-items: center; gap: 6px; color: #6f6b63; font-size: 12px; }
+.usage-periodo-custom[hidden] { display: none; }
+.usage-periodo-custom input { width: auto; background: #1c1b18; border: 1px solid #3a3833; border-radius: 8px;
+  color: #e8e6e1; font: inherit; font-size: 12px; padding: 4px 8px; color-scheme: dark; }
 /* Divisor vertical entre "Reordenar" e "Gráfico". */
 .usage-divider { width: 1px; height: 22px; background: #34322d; flex: none; }
 /* "Reordenar" como segmento em forma de pílula (o realce acompanha a curva). */
