@@ -1,0 +1,23 @@
+src-tauri/src/contas.rs
+  s_b2ef34aa92e344::t_d47024a3d3a739 797-800
+src-tauri/src/historico.rs
+  s_b2ef34aa92e344::t_fc97a3d03494a4 176-183,198-206,227-228,318-324,386-387,398-402,447-450,491-495,501-507,512-515,517-520,522-525,530-532,535-538,559-566,568-571,575-582,599-602
+src-tauri/src/lib.rs
+  s_b2ef34aa92e344::t_1abe407c3e410d 869-873,1585-1589,1672-1675,1683-1686
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7b0eaa81b9851cb52a415a2cc20afbdc3fa5e69c",
+  "prompts": {},
+  "sessions": {
+    "s_b2ef34aa92e344": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fb134851-fc6a-4230-9ca7-ddd5daf07913",
+        "model": "unknown"
+      },
+      "human_author": "Willian Luis Zuqui <willianluiszuqui@gmail.com>"
+    }
+  }
+}
