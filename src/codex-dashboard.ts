@@ -10,7 +10,8 @@ function friendlyCodex(model: string): string {
 
 const codexDashboard = createLocalDashboard({
   prefix: "codexl-",
-  viewId: "view-codex-dashboard",
+  prov: "codex",
+  secId: "dash-codex",
   cmd: "get_codex_local_stats",
   contas: true,
   emptyNote: "Sem dados no período (esta visão usa os rollouts locais do Codex CLI).",

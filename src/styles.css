@@ -224,18 +224,59 @@ svg text { fill: #9a968d; font-size: 11px; }
 .ranklist::-webkit-scrollbar-thumb { background: #3a3833; border-radius: 999px; }
 .ranklist::-webkit-scrollbar-thumb:hover { background: #4a473f; }
 .ranklist::-webkit-scrollbar-track { background: transparent; }
-/* Abas Ferramentas/Projetos (classe .dash-scroll ligada pelo dashboard.ts):
-   limita o dashboard à altura visível via flex e deixa SÓ a .ranklist rolar por
-   dentro, evitando rolagem dupla (lista + janela) ao encolher a altura. Só vale
-   nessas abas; Visão Geral/Modelos seguem com rolagem normal da janela.
-   `flex: 0 1 auto` (não cresce, só encolhe): com poucos itens o painel/lista
-   abraçam o conteúdo (sem espaço vazio dentro do container); com muitos itens ou
-   janela baixa, a lista encolhe e rola por dentro. */
-.view.dash-scroll.on { display: flex; flex-direction: column; height: 100%; }
-.view.dash-scroll > .panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.view.dash-scroll [id$="view-ferramentas"]:not(.hide),
-.view.dash-scroll [id$="view-projetos"]:not(.hide) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.view.dash-scroll .ranklist { flex: 0 1 auto; min-height: 0; max-height: none; }
+/* ===== Tela Dashboards (dashboards.ts): cards de resumo + uma seção por provedor =====
+   Com as três seções empilhadas a página rola inteira; as listas de Ferramentas e
+   Projetos ganham um teto próprio e rolam por dentro, para uma seção não empurrar
+   as outras para longe. */
+.dash-sec[data-prov="claude"], .dashs-card[data-prov="claude"] { --cor: #d97757; }
+.dash-sec[data-prov="codex"], .dashs-card[data-prov="codex"] { --cor: #4c8dff; }
+.dash-sec[data-prov="gemini"], .dashs-card[data-prov="gemini"] { --cor: #7fc99a; }
+.dashs-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.dashs-total { color: #9a968d; font-size: 14px; }
+.dashs-total b { color: #e8e6e1; font-weight: 600; }
+.dashs-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 18px; }
+.dashs-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; text-align: left; background: #232220; border: 1px solid #34322d; border-radius: 14px; padding: 14px 16px; color: #e8e6e1; font: inherit; cursor: pointer;
+  transition: background .18s ease, border-color .18s ease; }
+.dashs-card:hover { background: #2a2926; border-color: #46433d; }
+.dashs-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dash-cor, .dash-sec-cor { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--cor); }
+.dashs-card-nome { font-weight: 600; }
+.dashs-card-sub { color: #9a968d; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dashs-chip { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #c9c5bc; background: #2e2d29; border-radius: 6px; padding: 2px 8px; }
+.dashs-card-val { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dashs-card-num { font-size: 24px; font-weight: 600; }
+.dashs-card-nota { color: #9a968d; font-size: 13px; padding: 6px 0; }
+.dashs-barra { display: block; height: 6px; border-radius: 3px; background: #2e2d29; overflow: hidden; }
+.dashs-barra > span { display: block; height: 100%; background: var(--cor); border-radius: 3px; }
+.dash-sec { margin-top: 30px; scroll-margin-top: 16px; }
+.dash-sec-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 40px; }
+.dash-sec-cor { width: 12px; height: 12px; }
+.dash-sec-head h2 { margin: 0; font-size: 19px; font-weight: 600; }
+.dash-sec-sub { color: #9a968d; font-size: 14px; }
+.dash-sec-resumo { color: #9a968d; font-size: 13px; display: none; }
+.dash-sec.recolhida .dash-sec-resumo { display: inline; }
+.dash-sec-espaco { flex: 1; }
+.dash-sec-head .conta-select { position: relative; right: auto; top: auto; transform: none; }
+.dash-sec-recolher { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid #34322d; border-radius: 10px; color: #9a968d; cursor: pointer;
+  transition: background .18s ease, color .18s ease; }
+.dash-sec-recolher:hover { background: #2e2d29; color: #e8e6e1; }
+.dash-sec-seta { transition: transform .18s ease; }
+.dash-sec.recolhida .dash-sec-seta { transform: rotate(-90deg); }
+/* Altura FIXA por seção: as abas, o período e a primeira carga (que pode levar
+   segundos) não mexem no tamanho da seção, então as de baixo não pulam. O
+   conteúdo da aba rola por dentro quando não cabe. */
+.dash-sec > .panel { margin-top: 10px; height: 540px; display: flex; flex-direction: column; }
+.dash-sec > .panel > .toolbar, .dash-sec > .panel > .foot { flex: none; }
+.dash-sec > .panel > div[id*="view-"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 6px; }
+.dash-sec > .panel > div[id*="view-"]::-webkit-scrollbar { width: 8px; }
+.dash-sec > .panel > div[id*="view-"]::-webkit-scrollbar-thumb { background: #3a3833; border-radius: 999px; }
+.dash-sec .ranklist { max-height: none; overflow: visible; }
+/* Heatmap de altura fixa (7 linhas de 22px): o número de semanas acompanha a
+   largura (renderHeat), então as células ficam quase quadradas sem a grade
+   crescer com a janela e estourar a altura da seção. */
+.dash-sec .heat { grid-template-rows: repeat(7, 22px); }
+.dash-sec .cell { aspect-ratio: auto; height: 100%; }
+.dash-sec.recolhida > .panel { display: none; }
 .rrow { display: contents; }
 /* Rótulo em UMA linha, cortado no MEIO como no Finder do macOS: as duas metades
    do nome encolhem juntas (o flex-shrink é proporcional ao tamanho de cada uma),
@@ -298,10 +339,9 @@ svg text { fill: #9a968d; font-size: 11px; }
    passa a contar por dentro. Medindo fora desse contexto e animando dentro dele, o
    painel encolhia essa margem ao começar e a recuperava num salto ao terminar.
    `flex-shrink: 0`: enquanto a altura é conduzida por um valor inline, o pai não
-   pode encolher o painel. Nas abas de lista do Dashboard Claude ele vira item de
-   uma coluna flex do tamanho da janela (ver .dash-scroll), e a altura de PARTIDA
-   — maior que a janela, vinda de uma aba que rolava — era clampada para caber: ao
-   ENTRAR em Ferramentas/Projetos nada animava; só a saída animava. */
+   pode encolher o painel. Quando ele é item de uma coluna flex de altura limitada,
+   a altura de PARTIDA — maior que o espaço, vinda de uma aba que rolava — seria
+   clampada para caber, e ao entrar na aba nada animaria; só a saída. */
 .anima-altura-troca { overflow: hidden; flex-shrink: 0; }
 /* A transição entra só no quadro em que a altura de destino é aplicada. Ligada
    antes, ela pegaria a limpeza do height inline que a medida precisa fazer e
@@ -1231,8 +1271,7 @@ svg.pv-ico { display: block; }
 .sobre-nov-head .envio-h2 { margin: 0; }
 /* Novidades ocupando o resto da janela: a tela vira uma coluna flex e o painel
    das novidades fica com a sobra, em vez de a lista parar num teto fixo e deixar
-   um vão embaixo. Mesmo arranjo das abas de lista do Dashboard Claude (ver
-   .dash-scroll): só a lista rola, e a janela não ganha uma segunda barra.
+   um vão embaixo: só a lista rola, e a janela não ganha uma segunda barra.
    A folga de baixo continua sendo a do .content — a tela mede 100% da área ÚTIL
    dele, que já exclui o padding, então a lista para antes da borda. */
 #view-sobre.view.on { display: flex; flex-direction: column; height: 100%; }

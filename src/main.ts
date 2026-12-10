@@ -1,11 +1,9 @@
-// Shell do app: troca entre as seções (Uso atual / Dashboard Claude /
+// Shell do app: troca entre as seções (Uso atual / Dashboards /
 // Configurações) pelo menu lateral. Janela única, aberta pelo clique esquerdo
 // no tray ou pelo item "Abrir". A seção padrão é "Uso atual".
 import { silenciaEntrada } from "./anima";
-import { initCodexDashboard, loadCodexDashboard } from "./codex-dashboard";
-import { initDashboard, loadDashboard } from "./dashboard";
+import { initDashboards, loadDashboards } from "./dashboards";
 import { initEnvio, loadEnvio } from "./envio";
-import { initGeminiDashboard, loadGeminiDashboard } from "./gemini-dashboard";
 import { isTauri } from "./ipc";
 import { initResets, loadResets } from "./resets";
 import { initSettings } from "./settings";
@@ -39,9 +37,7 @@ function activate(view: string): void {
   if (view === "envio") initEnvio();
   else if (view === "usage") void loadUsage();
   else if (view === "resets") initResets();
-  else if (view === "dashboard") initDashboard();
-  else if (view === "codex-dashboard") initCodexDashboard();
-  else if (view === "gemini-dashboard") initGeminiDashboard();
+  else if (view === "dashboards") initDashboards();
   else if (view === "settings") initSettings();
   else if (view === "sobre") initSobre();
 }
@@ -62,9 +58,7 @@ window.addEventListener("focus", () => {
   if (document.getElementById("view-envio")?.classList.contains("on")) void loadEnvio();
   else if (document.getElementById("view-usage")?.classList.contains("on")) void loadUsage();
   else if (document.getElementById("view-resets")?.classList.contains("on")) void loadResets();
-  else if (document.getElementById("view-dashboard")?.classList.contains("on")) void loadDashboard();
-  else if (document.getElementById("view-codex-dashboard")?.classList.contains("on")) void loadCodexDashboard();
-  else if (document.getElementById("view-gemini-dashboard")?.classList.contains("on")) void loadGeminiDashboard();
+  else if (document.getElementById("view-dashboards")?.classList.contains("on")) void loadDashboards();
 });
 
 initTabSliders();

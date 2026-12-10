@@ -29,6 +29,11 @@ mais nova — e a tela **Novidades** mostra o histórico completo. O campo `note
 
 ## [Não lançado]
 
+### Alterado
+- Dashboards: Claude, Codex e Gemini agora ficam numa tela só, "Dashboards", com um card de resumo por provedor no topo (tokens dos últimos 30 dias, % do total, mensagens, sessões e modelo mais usado) e uma seção por provedor que pode ser recolhida, no app e na versão web.
+
+## [0.2.83] - 2026-12-10
+
 ### Adicionado
 - Dashboards: Claude, Codex e Gemini agora têm as mesmas abas (Visão Geral, Modelos, Ferramentas e Projetos); o Gemini ganhou a aba Projetos.
 - Dashboards: seletor de conta no cabeçalho do Claude e do Codex (com 2 ou mais contas), com a opção "Todas as contas", no app e na versão web.

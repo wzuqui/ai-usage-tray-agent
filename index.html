@@ -14,13 +14,11 @@
         <div class="brand">AiUsage</div>
         <nav class="nav">
           <button type="button" class="nav-item on" data-view="usage">Uso atual</button>
+          <button type="button" class="nav-item" data-view="dashboards">Dashboards</button>
           <button type="button" class="nav-item" data-view="resets">
             <span class="nav-row"><span>Resets</span><span class="nav-resets-badge" id="nav-resets-badge"></span></span>
           </button>
           <button type="button" class="nav-item" data-view="envio">Envio de dados</button>
-          <button type="button" class="nav-item" data-view="dashboard">Dashboard Claude</button>
-          <button type="button" class="nav-item" data-view="codex-dashboard">Dashboard Codex</button>
-          <button type="button" class="nav-item" data-view="gemini-dashboard">Dashboard Gemini</button>
           <button type="button" class="nav-item" data-view="settings">Configurações</button>
           <button type="button" class="nav-item" data-view="sobre">
             <span>Sobre</span>
@@ -85,167 +83,199 @@
           </div>
         </section>
 
-        <!-- ===== Dashboard ===== -->
-        <section id="view-dashboard" class="view">
-          <div class="dash-head">
-            <h1>Dashboard Claude</h1>
-            <!-- Seletor de conta: só aparece com 2 ou mais contas do provedor. -->
-            <div class="conta-select hide" id="dash-conta">
-              <button type="button" class="conta-select-btn" id="dash-conta-btn" aria-haspopup="listbox" aria-expanded="false" title="Conta mostrada no dashboard">
-                <span class="conta-select-rotulo" id="dash-conta-rotulo"></span>
-                <svg class="conta-select-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <!-- ===== Dashboards (Claude, Codex e Gemini numa tela só) =====
+             Cards de resumo no topo (dashboards.ts) e uma seção por provedor, cada
+             uma com o seu dashboard completo (createLocalDashboard em dashboard.ts). -->
+        <section id="view-dashboards" class="view">
+          <div class="dashs-head">
+            <div>
+              <h1>Dashboards</h1>
+              <p class="sub">Uso local do Claude Code, Codex CLI e Gemini CLI nesta máquina.</p>
+            </div>
+            <div class="dashs-total" id="dashs-total"></div>
+          </div>
+          <div class="dashs-cards" id="dashs-cards"></div>
+
+          <!-- ===== Claude ===== -->
+          <section class="dash-sec" id="dash-claude" data-prov="claude" aria-labelledby="dash-claude-titulo">
+            <div class="dash-sec-head">
+              <span class="dash-sec-cor" aria-hidden="true"></span>
+              <h2 id="dash-claude-titulo">Claude</h2>
+              <span class="dash-sec-sub">Claude Code</span>
+              <span class="dash-sec-resumo" id="dash-claude-resumo"></span>
+              <span class="dash-sec-espaco"></span>
+              <!-- Seletor de conta: só aparece com 2 ou mais contas do provedor. -->
+              <div class="conta-select hide" id="dash-conta">
+                <button type="button" class="conta-select-btn" id="dash-conta-btn" aria-haspopup="listbox" aria-expanded="false" title="Conta mostrada no dashboard">
+                  <span class="conta-select-rotulo" id="dash-conta-rotulo"></span>
+                  <svg class="conta-select-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="conta-select-menu hide" id="dash-conta-menu" role="listbox" aria-label="Conta"></div>
+              </div>
+              <button type="button" class="dash-sec-recolher" aria-expanded="true" aria-controls="dash-claude-corpo" aria-label="Recolher Claude" title="Recolher">
+                <svg class="dash-sec-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
-              <div class="conta-select-menu hide" id="dash-conta-menu" role="listbox" aria-label="Conta"></div>
             </div>
-          </div>
-          <p class="sub">Uso do Claude Code nesta máquina.</p>
-          <div class="panel">
-            <div class="toolbar">
-              <div class="tabs">
-                <button id="tab-geral" class="on">Visão Geral</button>
-                <button id="tab-modelos">Modelos</button>
-                <button id="tab-ferramentas">Ferramentas</button>
-                <button id="tab-projetos">Projetos</button>
-              </div>
-              <div class="ranges">
-                <button data-r="30" class="on">30d</button>
-                <button data-r="7">7d</button>
-                <button data-r="custom">Personalizado</button>
-                <div class="range-custom hide" id="range-custom">
-                  <input type="date" id="range-from" aria-label="Data inicial" />
-                  <span>até</span>
-                  <input type="date" id="range-to" aria-label="Data final" />
-                  <button type="button" id="range-apply" class="rc-btn rc-apply">Aplicar</button>
+            <div class="panel" id="dash-claude-corpo">
+              <div class="toolbar">
+                <div class="tabs">
+                  <button id="tab-geral" class="on">Visão Geral</button>
+                  <button id="tab-modelos">Modelos</button>
+                  <button id="tab-ferramentas">Ferramentas</button>
+                  <button id="tab-projetos">Projetos</button>
+                </div>
+                <div class="ranges">
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="7">7d</button>
+                  <button data-r="custom">Personalizado</button>
+                  <div class="range-custom hide" id="range-custom">
+                    <input type="date" id="range-from" aria-label="Data inicial" />
+                    <span>até</span>
+                    <input type="date" id="range-to" aria-label="Data final" />
+                    <button type="button" id="range-apply" class="rc-btn rc-apply">Aplicar</button>
+                  </div>
                 </div>
               </div>
+
+              <div id="view-geral">
+                <div class="cards" id="cards"></div>
+                <div class="heatwrap"><div class="heat" id="heat"></div></div>
+              </div>
+
+              <div id="view-modelos" class="hide">
+                <div id="chart"></div>
+                <div class="legend" id="legend"></div>
+              </div>
+
+              <div id="view-ferramentas" class="hide">
+                <div class="ranklist" id="tools-rank"></div>
+              </div>
+
+              <div id="view-projetos" class="hide">
+                <div class="ranklist" id="proj-rank"></div>
+              </div>
+
+              <div class="foot" id="foot"></div>
             </div>
+          </section>
 
-            <div id="view-geral">
-              <div class="cards" id="cards"></div>
-              <div class="heatwrap"><div class="heat" id="heat"></div></div>
-            </div>
-
-            <div id="view-modelos" class="hide">
-              <div id="chart"></div>
-              <div class="legend" id="legend"></div>
-            </div>
-
-            <div id="view-ferramentas" class="hide">
-              <div class="ranklist" id="tools-rank"></div>
-            </div>
-
-            <div id="view-projetos" class="hide">
-              <div class="ranklist" id="proj-rank"></div>
-            </div>
-
-            <div class="foot" id="foot"></div>
-          </div>
-        </section>
-
-        <!-- ===== Dashboard Codex ===== -->
-        <section id="view-codex-dashboard" class="view">
-          <div class="dash-head">
-            <h1>Dashboard Codex</h1>
-            <!-- Seletor de conta: só aparece com 2 ou mais contas do provedor. -->
-            <div class="conta-select hide" id="codexl-dash-conta">
-              <button type="button" class="conta-select-btn" id="codexl-dash-conta-btn" aria-haspopup="listbox" aria-expanded="false" title="Conta mostrada no dashboard">
-                <span class="conta-select-rotulo" id="codexl-dash-conta-rotulo"></span>
-                <svg class="conta-select-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <!-- ===== Codex ===== -->
+          <section class="dash-sec" id="dash-codex" data-prov="codex" aria-labelledby="dash-codex-titulo">
+            <div class="dash-sec-head">
+              <span class="dash-sec-cor" aria-hidden="true"></span>
+              <h2 id="dash-codex-titulo">Codex</h2>
+              <span class="dash-sec-sub">Codex CLI</span>
+              <span class="dash-sec-resumo" id="dash-codex-resumo"></span>
+              <span class="dash-sec-espaco"></span>
+              <!-- Seletor de conta: só aparece com 2 ou mais contas do provedor. -->
+              <div class="conta-select hide" id="codexl-dash-conta">
+                <button type="button" class="conta-select-btn" id="codexl-dash-conta-btn" aria-haspopup="listbox" aria-expanded="false" title="Conta mostrada no dashboard">
+                  <span class="conta-select-rotulo" id="codexl-dash-conta-rotulo"></span>
+                  <svg class="conta-select-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="conta-select-menu hide" id="codexl-dash-conta-menu" role="listbox" aria-label="Conta"></div>
+              </div>
+              <button type="button" class="dash-sec-recolher" aria-expanded="true" aria-controls="dash-codex-corpo" aria-label="Recolher Codex" title="Recolher">
+                <svg class="dash-sec-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
-              <div class="conta-select-menu hide" id="codexl-dash-conta-menu" role="listbox" aria-label="Conta"></div>
             </div>
-          </div>
-          <p class="sub">Uso do Codex CLI nesta máquina.</p>
-          <div class="panel">
-            <div class="toolbar">
-              <div class="tabs codexl-tabs">
-                <button id="codexl-tab-geral" class="on">Visão Geral</button>
-                <button id="codexl-tab-modelos">Modelos</button>
-                <button id="codexl-tab-ferramentas">Ferramentas</button>
-                <button id="codexl-tab-projetos">Projetos</button>
-              </div>
-              <div class="ranges codexl-ranges">
-                <button data-r="30" class="on">30d</button>
-                <button data-r="7">7d</button>
-                <button data-r="custom">Personalizado</button>
-                <div class="range-custom hide" id="codexl-range-custom">
-                  <input type="date" id="codexl-range-from" aria-label="Data inicial" />
-                  <span>até</span>
-                  <input type="date" id="codexl-range-to" aria-label="Data final" />
-                  <button type="button" id="codexl-range-apply" class="rc-btn rc-apply">Aplicar</button>
+            <div class="panel" id="dash-codex-corpo">
+              <div class="toolbar">
+                <div class="tabs codexl-tabs">
+                  <button id="codexl-tab-geral" class="on">Visão Geral</button>
+                  <button id="codexl-tab-modelos">Modelos</button>
+                  <button id="codexl-tab-ferramentas">Ferramentas</button>
+                  <button id="codexl-tab-projetos">Projetos</button>
+                </div>
+                <div class="ranges codexl-ranges">
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="7">7d</button>
+                  <button data-r="custom">Personalizado</button>
+                  <div class="range-custom hide" id="codexl-range-custom">
+                    <input type="date" id="codexl-range-from" aria-label="Data inicial" />
+                    <span>até</span>
+                    <input type="date" id="codexl-range-to" aria-label="Data final" />
+                    <button type="button" id="codexl-range-apply" class="rc-btn rc-apply">Aplicar</button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div id="codexl-view-geral">
-              <div class="cards" id="codexl-cards"></div>
-              <div class="heatwrap"><div class="heat" id="codexl-heat"></div></div>
-            </div>
-
-            <div id="codexl-view-modelos" class="hide">
-              <div id="codexl-chart"></div>
-              <div class="legend" id="codexl-legend"></div>
-            </div>
-
-            <div id="codexl-view-ferramentas" class="hide">
-              <div class="ranklist" id="codexl-tools-rank"></div>
-            </div>
-
-            <div id="codexl-view-projetos" class="hide">
-              <div class="ranklist" id="codexl-proj-rank"></div>
-            </div>
-
-            <div class="foot" id="codexl-foot"></div>
-          </div>
-        </section>
-
-        <!-- ===== Dashboard Gemini ===== -->
-        <section id="view-gemini-dashboard" class="view">
-          <div class="dash-head">
-            <h1>Dashboard Gemini</h1>
-          </div>
-          <p class="sub">Uso do Gemini (Antigravity CLI) nesta máquina.</p>
-          <div class="panel">
-            <div class="toolbar">
-              <div class="tabs gemini-tabs">
-                <button id="gemini-tab-geral" class="on">Visão Geral</button>
-                <button id="gemini-tab-modelos">Modelos</button>
-                <button id="gemini-tab-ferramentas">Ferramentas</button>
-                <button id="gemini-tab-projetos">Projetos</button>
+              <div id="codexl-view-geral">
+                <div class="cards" id="codexl-cards"></div>
+                <div class="heatwrap"><div class="heat" id="codexl-heat"></div></div>
               </div>
-              <div class="ranges gemini-ranges">
-                <button data-r="30" class="on">30d</button>
-                <button data-r="7">7d</button>
-                <button data-r="custom">Personalizado</button>
-                <div class="range-custom hide" id="gemini-range-custom">
-                  <input type="date" id="gemini-range-from" aria-label="Data inicial" />
-                  <span>até</span>
-                  <input type="date" id="gemini-range-to" aria-label="Data final" />
-                  <button type="button" id="gemini-range-apply" class="rc-btn rc-apply">Aplicar</button>
+
+              <div id="codexl-view-modelos" class="hide">
+                <div id="codexl-chart"></div>
+                <div class="legend" id="codexl-legend"></div>
+              </div>
+
+              <div id="codexl-view-ferramentas" class="hide">
+                <div class="ranklist" id="codexl-tools-rank"></div>
+              </div>
+
+              <div id="codexl-view-projetos" class="hide">
+                <div class="ranklist" id="codexl-proj-rank"></div>
+              </div>
+
+              <div class="foot" id="codexl-foot"></div>
+            </div>
+          </section>
+
+          <!-- ===== Gemini ===== -->
+          <section class="dash-sec" id="dash-gemini" data-prov="gemini" aria-labelledby="dash-gemini-titulo">
+            <div class="dash-sec-head">
+              <span class="dash-sec-cor" aria-hidden="true"></span>
+              <h2 id="dash-gemini-titulo">Gemini</h2>
+              <span class="dash-sec-sub">Gemini (Antigravity CLI)</span>
+              <span class="dash-sec-resumo" id="dash-gemini-resumo"></span>
+              <span class="dash-sec-espaco"></span>
+              <button type="button" class="dash-sec-recolher" aria-expanded="true" aria-controls="dash-gemini-corpo" aria-label="Recolher Gemini" title="Recolher">
+                <svg class="dash-sec-seta" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+            <div class="panel" id="dash-gemini-corpo">
+              <div class="toolbar">
+                <div class="tabs gemini-tabs">
+                  <button id="gemini-tab-geral" class="on">Visão Geral</button>
+                  <button id="gemini-tab-modelos">Modelos</button>
+                  <button id="gemini-tab-ferramentas">Ferramentas</button>
+                  <button id="gemini-tab-projetos">Projetos</button>
+                </div>
+                <div class="ranges gemini-ranges">
+                  <button data-r="30" class="on">30d</button>
+                  <button data-r="7">7d</button>
+                  <button data-r="custom">Personalizado</button>
+                  <div class="range-custom hide" id="gemini-range-custom">
+                    <input type="date" id="gemini-range-from" aria-label="Data inicial" />
+                    <span>até</span>
+                    <input type="date" id="gemini-range-to" aria-label="Data final" />
+                    <button type="button" id="gemini-range-apply" class="rc-btn rc-apply">Aplicar</button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div id="gemini-view-geral">
-              <div class="cards" id="gemini-cards"></div>
-              <div class="heatwrap"><div class="heat" id="gemini-heat"></div></div>
-            </div>
+              <div id="gemini-view-geral">
+                <div class="cards" id="gemini-cards"></div>
+                <div class="heatwrap"><div class="heat" id="gemini-heat"></div></div>
+              </div>
 
-            <div id="gemini-view-modelos" class="hide">
-              <div id="gemini-chart"></div>
-              <div class="legend" id="gemini-legend"></div>
-            </div>
+              <div id="gemini-view-modelos" class="hide">
+                <div id="gemini-chart"></div>
+                <div class="legend" id="gemini-legend"></div>
+              </div>
 
-            <div id="gemini-view-ferramentas" class="hide">
-              <div class="ranklist" id="gemini-tools-rank"></div>
-            </div>
+              <div id="gemini-view-ferramentas" class="hide">
+                <div class="ranklist" id="gemini-tools-rank"></div>
+              </div>
 
-            <div id="gemini-view-projetos" class="hide">
-              <div class="ranklist" id="gemini-proj-rank"></div>
-            </div>
+              <div id="gemini-view-projetos" class="hide">
+                <div class="ranklist" id="gemini-proj-rank"></div>
+              </div>
 
-            <div class="foot" id="gemini-foot"></div>
-          </div>
+              <div class="foot" id="gemini-foot"></div>
+            </div>
+          </section>
         </section>
 
         <!-- ===== Configurações ===== -->

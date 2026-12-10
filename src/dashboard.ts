@@ -1,14 +1,15 @@
 // Dashboards locais de uso (Claude Code, Codex CLI e Gemini CLI), renderizados a
 // partir dos transcripts locais via IPC (`get_stats` / `get_codex_local_stats` /
-// `get_gemini_stats`). Todos têm as mesmas abas (Visão Geral, Modelos,
-// Ferramentas, Projetos) e, com 2 ou mais contas no provedor, o seletor de conta.
+// `get_gemini_stats`). Os três vivem como seções da tela Dashboards (ver
+// dashboards.ts) e têm as mesmas abas (Visão Geral, Modelos, Ferramentas,
+// Projetos) e, com 2 ou mais contas no provedor, o seletor de conta.
 // A fábrica `createLocalDashboard` concentra toda a lógica de cards, heatmap,
 // gráfico empilhado de modelos, rankings e range personalizado; cada provedor só
 // instancia com seu prefixo de IDs, comando IPC e formatador de nomes de modelo.
 import { animaTrocaDeAba } from "./anima";
 import { invoke } from "./ipc";
 import { escapeHtml } from "./usage-format";
-import { criaSeletorConta, TODAS, type ContaOpcao, type SeletorConta } from "./conta-select";
+import { criaSeletorConta, rotuloConta, TODAS, type ContaOpcao, type SeletorConta } from "./conta-select";
 import { CUSTOM_LABEL, dkey, dayLabel, fmtShort, normalizeRange, placeFixed, setOn } from "./chart-utils";
 
 interface ModelTotals {
@@ -59,11 +60,37 @@ interface ChartSeries {
   rows: { name: string; color: string; val: number }[];
 }
 
+/// Resumo dos últimos 30 dias de um provedor, para os cards do topo da tela
+/// Dashboards. Respeita a conta escolhida na seção (o pedido ao backend já vem
+/// filtrado por ela), mas não o período: os cards comparam sempre 30 dias.
+export interface ResumoDashboard {
+  tokens: number;
+  mensagens: number;
+  sessoes: number;
+  modelo: string | null;
+  /// Quantas contas o provedor tem (0 quando não há seletor).
+  contas: number;
+  /// Rótulo da conta escolhida no seletor; `null` = todas.
+  conta: string | null;
+}
+
+/// Evento publicado no `window` a cada carga de um dashboard, com o resumo ou o
+/// erro. A tela Dashboards escuta para montar os cards sem importar os módulos de
+/// cada provedor (que já a importariam de volta).
+export const EVENTO_RESUMO = "aiusage:dash-resumo";
+export interface DetalheResumo {
+  prov: string;
+  resumo: ResumoDashboard | null;
+  erro?: string;
+}
+
 export interface LocalDashboardOptions {
   /** Prefixo dos IDs internos ("" para Claude, "gemini-" para Gemini). */
   prefix: string;
-  /** ID da `<section class="view">` (ex.: "view-dashboard"). */
-  viewId: string;
+  /** Identificador do provedor no evento de resumo ("claude", "codex", "gemini"). */
+  prov: string;
+  /** ID da `<section class="dash-sec">` do provedor (ex.: "dash-claude"). */
+  secId: string;
   /** Comando IPC que devolve o payload `Stats`. */
   cmd: string;
   /** Se mostra o seletor de conta (IDs `<prefix>dash-conta*`); o comando recebe `conta`. */
@@ -84,7 +111,7 @@ export interface LocalDashboardController {
 // modelos adjacentes no gráfico empilhado.
 const PALETTE = ["#4c8dff", "#e0816f", "#7fc99a", "#c9a0f0", "#e6c34a", "#5bd1d4", "#f08fb0", "#9aa0a6"];
 
-function abbr(n: number): string {
+export function abbr(n: number): string {
   if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
   if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
   if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
@@ -155,7 +182,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   const byId = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
   const el = (id: string): HTMLElement => byId(p + id);
   const painelDash = (): HTMLElement =>
-    document.querySelector("#" + opts.viewId + " > .panel") as HTMLElement;
+    document.querySelector("#" + opts.secId + " > .panel") as HTMLElement;
 
   function customRange(): { from: string; to: string } {
     return normalizeRange(customFrom, customTo);
@@ -216,8 +243,13 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     const byDate = new Map(days.map((d) => [d.date, d]));
     const max = Math.max(1, ...days.map((d) => d.msgs));
     const end = new Date(dkey(new Date()) + "T12:00:00"); // hoje ao meio-dia: garante a célula do dia atual
-    // mínimo de 26 semanas (igual ao app oficial, que deixa colunas vazias à esquerda)
-    const MIN_WEEKS = 26;
+    // Quantas semanas cabem na largura com células de ~22px (+3px de vão): a altura
+    // da grade é fixa (7 linhas, ver .heat no CSS), então as colunas se ajustam à
+    // largura e as células ficam quase quadradas em qualquer janela. Semanas sem
+    // dados ficam vazias à esquerda, como no app oficial. Sem medida (aba ainda
+    // escondida), cai nas 26 semanas de antes.
+    const largura = el("heat").clientWidth;
+    const MIN_WEEKS = largura ? Math.max(5, Math.floor((largura + 3) / 25)) : 26;
     const first = new Date((days[0]?.date ?? dkey(end)) + "T12:00:00");
     const minStart = new Date(end);
     minStart.setDate(minStart.getDate() - (MIN_WEEKS * 7 - 1));
@@ -237,7 +269,10 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
   function renderChart(days: DayStats[]): void {
     const models = modelTotals(days);
     const color = new Map(models.map((m, i) => [m.model, PALETTE[i % PALETTE.length]]));
-    const W = 820, H = 260, padL = 52, padB = 26, padT = 10;
+    // Largura do viewBox = largura real do contêiner (a aba já está visível neste
+    // ponto), com altura fixa: o gráfico não cresce junto com a janela e a seção
+    // mantém a altura fixa da tela Dashboards (ver .dash-sec no CSS).
+    const W = Math.max(480, Math.round(el("chart").clientWidth || 820)), H = 240, padL = 52, padB = 26, padT = 10;
     // Span do eixo X: no range personalizado, fim/início = datas escolhidas; nos
     // presets, fim = hoje (garante a barra do dia atual) e início = 1º dia com dados.
     const cr = range === "custom" ? customRange() : { from: "", to: "" };
@@ -371,10 +406,6 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     el("view-modelos").classList.toggle("hide", tab !== "modelos");
     el("view-ferramentas").classList.toggle("hide", tab !== "ferramentas");
     el("view-projetos").classList.toggle("hide", tab !== "projetos");
-    // Nas abas de lista (Ferramentas/Projetos), limita o dashboard à altura visível
-    // e deixa só a própria lista rolar (ver .dash-scroll no CSS) — evita rolagem
-    // dupla (lista + janela). Nas abas Visão Geral/Modelos a tela rola normalmente.
-    byId(opts.viewId).classList.toggle("dash-scroll", tab === "ferramentas" || tab === "projetos");
     if (tab === "geral") { renderCards(f.days, f.sessions); renderHeat(f.days); }
     else if (tab === "modelos") renderChart(f.days);
     else if (tab === "ferramentas") renderTools(f.days);
@@ -382,14 +413,42 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     el("foot").textContent = "Atualizado " + new Date(DATA.generatedAt).toLocaleTimeString("pt-BR");
   }
 
+  function publicaResumo(resumo: ResumoDashboard | null, erro?: string): void {
+    const detail: DetalheResumo = { prov: opts.prov, resumo, erro };
+    window.dispatchEvent(new CustomEvent(EVENTO_RESUMO, { detail }));
+  }
+
+  function resumo30(dados: Stats): ResumoDashboard {
+    const cut = new Date();
+    cut.setDate(cut.getDate() - 29);
+    const cutKey = dkey(cut);
+    const days = dados.days.filter((d) => d.date >= cutKey);
+    const models = modelTotals(days);
+    const contas = dados.contas ?? [];
+    const escolhida = dados.conta ? contas.find((c) => c.chave === dados.conta) : undefined;
+    return {
+      tokens: models.reduce((s, m) => s + m.total, 0),
+      mensagens: days.reduce((s, d) => s + d.msgs, 0),
+      sessoes: dados.sessions.filter((s) => s.date >= cutKey).length,
+      modelo: models[0]?.name ?? null,
+      contas: contas.length,
+      conta: escolhida ? rotuloConta(escolhida) : null,
+    };
+  }
+
   async function load(): Promise<void> {
     const seq = ++loadSeq;
+    // Primeira carga: o backend pode levar vários segundos lendo os transcripts
+    // (o cache por arquivo ainda está frio). Sem aviso, a seção fica em branco.
+    if (!DATA) el("foot").textContent = "Carregando… (a primeira leitura dos arquivos locais pode demorar)";
     let dados: Stats;
     try {
       dados = await invoke<Stats>(opts.cmd, opts.contas ? { conta } : undefined);
     } catch (e) {
       if (seq !== loadSeq) return;
-      el("foot").textContent = "Falha ao carregar dados: " + (e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      el("foot").textContent = "Falha ao carregar dados: " + msg;
+      publicaResumo(null, msg);
       return;
     }
     if (seq !== loadSeq) return;
@@ -401,8 +460,10 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
     }
     if (DATA.error) {
       el("foot").textContent = "Erro: " + DATA.error;
+      publicaResumo(null, DATA.error);
       return;
     }
+    publicaResumo(resumo30(DATA));
     render();
   }
 
@@ -453,7 +514,7 @@ export function createLocalDashboard(opts: LocalDashboardOptions): LocalDashboar
       });
     }
 
-    const rangesBar = document.querySelector("#" + opts.viewId + " .ranges") as HTMLElement;
+    const rangesBar = document.querySelector("#" + opts.secId + " .ranges") as HTMLElement;
     const customBtn = rangesBar.querySelector('button[data-r="custom"]') as HTMLButtonElement;
 
     rangesBar.querySelectorAll(":scope > button[data-r]").forEach((b) =>
@@ -541,7 +602,8 @@ function friendlyClaude(model: string): string {
 
 const claudeDashboard = createLocalDashboard({
   prefix: "",
-  viewId: "view-dashboard",
+  prov: "claude",
+  secId: "dash-claude",
   cmd: "get_stats",
   contas: true,
   emptyNote: "Sem dados no período (esta visão usa só os transcripts dos últimos ~30 dias).",

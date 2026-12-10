@@ -11,9 +11,9 @@
 //    o que a animação de altura faz. Por isso a classe da animação é REPOSTA a
 //    cada troca (tira, força o reflow, devolve), e não deduzida do estado.
 //
-// 2. A altura de destino é MEDIDA, não `auto`. Nas abas de lista do Dashboard
-//    Claude o painel é limitado pela altura da janela (ver .dash-scroll), então
-//    `auto` daria a altura do conteúdo inteiro — muito maior que o destino real.
+// 2. A altura de destino é MEDIDA, não `auto`. Nas seções da tela Dashboards o
+//    painel tem altura fixa (ver .dash-sec no CSS), então `auto` daria a altura do
+//    conteúdo inteiro — muito maior que o destino real.
 
 /// Duração da animação de altura. O fade do conteúdo (CSS) acompanha este valor:
 /// quando ele era bem mais longo, o painel já tinha parado de crescer e o texto
