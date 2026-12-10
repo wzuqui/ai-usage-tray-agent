@@ -241,17 +241,21 @@ fn handle_invoke(app: &AppHandle, paths: &RuntimePaths, mut request: Request, cm
             let _ = crate::run_collection_cycle(app, paths, &shared);
             usage_value(paths, &shared)
         }
-        "get_stats" => crate::collect_local_dashboard(
-            paths,
-            crate::contas::Provedor::Claude,
-            args.get("conta").and_then(Value::as_str),
-        ),
-        "get_codex_local_stats" => crate::collect_local_dashboard(
-            paths,
-            crate::contas::Provedor::Codex,
-            args.get("conta").and_then(Value::as_str),
-        ),
-        "get_gemini_stats" => crate::gemini_dashboard::collect_stats(),
+        "get_stats" | "get_codex_local_stats" | "get_gemini_stats" => {
+            let provedor = match cmd {
+                "get_stats" => crate::contas::Provedor::Claude,
+                "get_codex_local_stats" => crate::contas::Provedor::Codex,
+                _ => crate::contas::Provedor::Gemini,
+            };
+            crate::collect_local_dashboard(
+                paths,
+                &shared,
+                provedor,
+                args.get("conta").and_then(Value::as_str),
+                args.get("de").and_then(Value::as_i64),
+                args.get("ate").and_then(Value::as_i64),
+            )
+        }
         _ => json!({ "error": "comando nao permitido" }),
     };
 

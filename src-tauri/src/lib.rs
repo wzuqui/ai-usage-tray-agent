@@ -21,6 +21,7 @@ mod gemini_dashboard;
 mod gemini_usage;
 mod historico;
 mod http_server;
+mod metricas;
 mod resets;
 mod sessao_auto_codex;
 mod tokens_projeto;
@@ -576,6 +577,8 @@ struct SharedState {
     resets: resets::EstadoResets,
     /// Historico de uso persistente (tsink em disco).
     historico: historico::Historico,
+    /// Metricas dos dashboards (tsink em disco) e a importacao dos transcripts.
+    metricas: metricas::Metricas,
 }
 
 /// Estado em memoria da reabertura automatica. Nao vai para o disco: e' so' o
@@ -781,7 +784,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_stats,
             get_codex_local_stats,
-            gemini_dashboard::get_gemini_stats,
+            get_gemini_stats,
+            reimportar_metricas,
             get_settings,
             save_settings,
             get_usage,
@@ -865,10 +869,14 @@ pub fn run() {
                 sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
                 resets: resets::EstadoResets::default(),
                 historico: historico::Historico::novo(paths.config_dir.join("historico")),
+                metricas: metricas::Metricas::novo(paths.config_dir.join("metricas")),
             });
+            let ajustes_historico = contas::ler_prefs(&paths.config_dir).historico();
+            shared.historico.configurar(ajustes_historico.retencao_dias);
             shared
-                .historico
-                .configurar(contas::ler_prefs(&paths.config_dir).historico().retencao_dias);
+                .metricas
+                .configurar(ajustes_historico.retencao_dashboards_dias);
+            start_importacao_metricas(shared.clone());
 
             app.manage(paths.clone());
             app.manage(shared.clone());
@@ -946,6 +954,7 @@ pub fn run() {
                     // fecha o historico (descarrega o WAL do tsink).
                     state.stop.store(true, Ordering::Relaxed);
                     state.historico.fechar();
+                    state.metricas.fechar();
                 }
             }
         });
@@ -1337,25 +1346,93 @@ async fn force_collect(app: AppHandle) -> Value {
 
 /// Dashboard Claude (transcripts locais). `conta` e' a chave da conta mostrada;
 /// ausente ou vazia, todas as contas. Ver `collect_local_dashboard`.
+/// `de`/`ate`: periodo em ms desde a epoca (padrao: os ultimos 30 dias).
 #[tauri::command]
-async fn get_stats(app: AppHandle, conta: Option<String>) -> Value {
+async fn get_stats(
+    app: AppHandle,
+    conta: Option<String>,
+    de: Option<i64>,
+    ate: Option<i64>,
+) -> Value {
+    dashboard_em_thread(app, Provedor::Claude, conta, de, ate).await
+}
+
+/// Dashboard Codex (rollouts do Codex CLI). Argumentos como em `get_stats`.
+#[tauri::command]
+async fn get_codex_local_stats(
+    app: AppHandle,
+    conta: Option<String>,
+    de: Option<i64>,
+    ate: Option<i64>,
+) -> Value {
+    dashboard_em_thread(app, Provedor::Codex, conta, de, ate).await
+}
+
+/// Dashboard Gemini (transcripts do Antigravity CLI). Uma conta so'.
+#[tauri::command]
+async fn get_gemini_stats(app: AppHandle, de: Option<i64>, ate: Option<i64>) -> Value {
+    dashboard_em_thread(app, Provedor::Gemini, None, de, ate).await
+}
+
+async fn dashboard_em_thread(
+    app: AppHandle,
+    provedor: Provedor,
+    conta: Option<String>,
+    de: Option<i64>,
+    ate: Option<i64>,
+) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = app.state::<RuntimePaths>().inner().clone();
-        collect_local_dashboard(&paths, Provedor::Claude, conta.as_deref())
+        let shared = app.state::<Arc<SharedState>>().inner().clone();
+        collect_local_dashboard(&paths, &shared, provedor, conta.as_deref(), de, ate)
     })
     .await
     .unwrap_or_else(|error| json!({ "error": error.to_string() }))
 }
 
-/// Dashboard Codex, abas locais (rollouts do Codex CLI). `conta` como em `get_stats`.
+/// Apaga as metricas dos dashboards e reimporta dos transcripts que ainda
+/// existem na maquina (aba Historico das Configuracoes). O que ja' foi apagado
+/// pelos CLIs (ex.: transcripts do Claude com mais de 30 dias) nao volta.
 #[tauri::command]
-async fn get_codex_local_stats(app: AppHandle, conta: Option<String>) -> Value {
+async fn reimportar_metricas(app: AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = app.state::<RuntimePaths>().inner().clone();
-        collect_local_dashboard(&paths, Provedor::Codex, conta.as_deref())
+        let shared = app.state::<Arc<SharedState>>().inner().clone();
+        shared.metricas.reimportar()?;
+        let em_fundo = shared.clone();
+        thread::spawn(move || em_fundo.metricas.ingerir());
+        Ok(historico_value(&paths, &shared))
     })
     .await
-    .unwrap_or_else(|error| json!({ "error": error.to_string() }))
+    .map_err(|error| error.to_string())?
+}
+
+/// Thread da importacao das metricas dos dashboards: na primeira vez importa
+/// todos os transcripts da maquina; depois, a cada minuto, so' o que mudou. A
+/// abertura de um dashboard tambem dispara uma importacao (ver
+/// `collect_local_dashboard`), para os numeros virem frescos.
+fn start_importacao_metricas(shared: Arc<SharedState>) {
+    thread::spawn(move || {
+        // Um respiro no boot: o primeiro ciclo de coleta e a janela vem antes.
+        for _ in 0..5 {
+            if shared.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        loop {
+            if shared.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            shared.metricas.ingerir();
+            for _ in 0..60 {
+                if shared.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+    });
 }
 
 /// Coleta um dashboard local (Claude ou Codex) filtrado pela conta pedida, e anexa
@@ -1368,8 +1445,11 @@ async fn get_codex_local_stats(app: AppHandle, conta: Option<String>) -> Value {
 /// que a tela montou o seletor volta para "todas".
 pub(crate) fn collect_local_dashboard(
     paths: &RuntimePaths,
+    shared: &Arc<SharedState>,
     provedor: Provedor,
     conta: Option<&str>,
+    de: Option<i64>,
+    ate: Option<i64>,
 ) -> Value {
     let prefs = contas::ler_prefs(&paths.config_dir);
     let mut lista = contas::listar(&paths.config_dir, provedor);
@@ -1390,11 +1470,16 @@ pub(crate) fn collect_local_dashboard(
         }
         .unwrap_or_default()
     });
-    let mut resultado = match provedor {
-        Provedor::Claude => usage_dashboard::collect_stats(filtro.as_deref()),
-        Provedor::Codex => codex_local_dashboard::collect_stats(filtro.as_deref()),
-        Provedor::Gemini => gemini_dashboard::collect_stats(),
-    };
+    // Traz o que entrou nos transcripts desde a ultima importacao (barato: so'
+    // os arquivos que mudaram). Se a importacao inicial ainda estiver rodando,
+    // nao espera: a tela mostra o que ja' entrou e o progresso.
+    shared.metricas.ingerir();
+    let agora = Utc::now().timestamp_millis();
+    let ate = ate.unwrap_or(agora).min(agora);
+    let de = de.unwrap_or(ate - 30 * 24 * 60 * 60 * 1000).min(ate);
+    let mut resultado = shared
+        .metricas
+        .consultar(provedor, filtro.as_deref(), de, ate);
     if let Some(objeto) = resultado.as_object_mut() {
         objeto.insert("conta".into(), json!(escolhida.map(|c| &c.chave)));
         let opcoes: Vec<Value> = lista
@@ -1580,7 +1665,11 @@ fn set_usage_chart(
 /// Resposta: `{ contas: { <chave>: { session: [...], weekly: [...] } }, sessao:
 /// { de, ate }, semanal: { de, ate } }` — os pontos no formato de
 /// `historico::Historico::serie`.
-pub(crate) fn usage_history_value(paths: &RuntimePaths, shared: &Arc<SharedState>, args: &Value) -> Value {
+pub(crate) fn usage_history_value(
+    paths: &RuntimePaths,
+    shared: &Arc<SharedState>,
+    args: &Value,
+) -> Value {
     let config = read_config(paths);
     let prefs = contas::ler_prefs(&paths.config_dir);
     let entradas = entradas_de_uso(&config, &paths.config_dir, &prefs);
@@ -1644,6 +1733,10 @@ fn historico_value(paths: &RuntimePaths, shared: &Arc<SharedState>) -> Value {
             .and_then(chrono::DateTime::from_timestamp_millis)
             .map(|d| d.to_rfc3339()),
         "erro": shared.historico.erro(),
+        "retencaoDashboardsDias": ajustes.retencao_dashboards_dias,
+        "bytesDashboards": shared.metricas.bytes_em_disco(),
+        "importacao": shared.metricas.importacao(),
+        "erroDashboards": shared.metricas.erro(),
     })
 }
 
@@ -1660,18 +1753,29 @@ fn set_historico(
     shared: State<'_, Arc<SharedState>>,
     gravar: bool,
     retencao_dias: u32,
+    retencao_dashboards_dias: Option<u32>,
 ) -> Result<Value, String> {
+    let atual = contas::ler_prefs(&paths.config_dir).historico();
     let gravado = contas::definir_historico(
         &paths.config_dir,
-        contas::HistoricoConfig { gravar, retencao_dias },
+        contas::HistoricoConfig {
+            gravar,
+            retencao_dias,
+            retencao_dashboards_dias: retencao_dashboards_dias
+                .unwrap_or(atual.retencao_dashboards_dias),
+        },
     )?;
     shared.historico.configurar(gravado.retencao_dias);
+    shared.metricas.configurar(gravado.retencao_dashboards_dias);
     Ok(historico_value(paths.inner(), shared.inner()))
 }
 
 /// Apaga todo o historico de uso guardado em disco.
 #[tauri::command]
-fn limpar_historico(paths: State<'_, RuntimePaths>, shared: State<'_, Arc<SharedState>>) -> Result<Value, String> {
+fn limpar_historico(
+    paths: State<'_, RuntimePaths>,
+    shared: State<'_, Arc<SharedState>>,
+) -> Result<Value, String> {
     shared.historico.apagar_tudo()?;
     Ok(historico_value(paths.inner(), shared.inner()))
 }
@@ -6403,6 +6507,7 @@ exit /b 1
             sessao_auto_gemini: Mutex::new(SessaoAutoState::default()),
             resets: resets::EstadoResets::default(),
             historico: historico::Historico::novo(base.join("historico")),
+            metricas: metricas::Metricas::novo(base.join("metricas")),
         });
         // O gatilho do recurso: coleta bem-sucedida da conta do CLI sem janela de sessao.
         {

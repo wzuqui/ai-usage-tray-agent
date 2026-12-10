@@ -363,24 +363,34 @@ Uma tela só, **Dashboards**, reúne os três provedores:
   **recolhida** (vira uma linha com o total de 30 dias); a escolha fica salva no
   `localStorage`.
 
-Os três dashboards têm a **mesma estrutura** e leem os arquivos locais dos CLIs, ou
-seja, mostram o uso **desta máquina**, em tokens:
+Os três dashboards têm a **mesma estrutura** e mostram o uso **desta máquina**, em
+tokens, contado dos arquivos locais dos CLIs. A contagem não é refeita a cada
+abertura: uma thread em segundo plano (`metricas.rs`) lê só os arquivos que mudaram
+(a cada minuto e ao abrir um dashboard) e grava os eventos num banco de séries
+temporais local (**tsink**, pasta `metricas/` do diretório de configuração), e a
+tela consulta esse banco já somado por hora ou por dia. Na primeira execução após a
+atualização, o histórico que já existe na máquina é importado (o rodapé mostra o
+progresso). Como os eventos ficam no banco, o histórico continua lá mesmo depois que
+o Claude Code apaga os transcripts antigos. Retenção em Configurações → **Histórico**
+(padrão 1 ano).
 
 - **Visão Geral**: cards de resumo (sessões, mensagens, tokens, dias ativos,
   sequência atual, maior sequência, horário de pico e modelo favorito) e heatmap.
-- **Modelos**: gráfico empilhado de tokens por dia e por modelo, com legenda
-  (`in · out` e %).
+- **Modelos**: gráfico empilhado de tokens por dia (ou por hora, em períodos de
+  até 2 dias) e por modelo, com legenda (`in · out` e %). **Incluir cache** soma os
+  tokens de cache (lido e criado); a escolha fica no `localStorage`.
 - **Ferramentas**: ranking das ferramentas mais usadas no período.
 - **Projetos**: tokens e mensagens por projeto. O projeto é o nome da pasta onde a
   sessão **começou** (entrar numa subpasta no meio dela não cria outro projeto).
-- Seletor de período **30d/7d** ou **personalizado** (padrão **30d**).
+- Seletor de período **24h/7d/30d/90d/1 ano/Tudo** ou **personalizado** (data e
+  hora), padrão **30d**. O período vai ao backend (`de`/`ate` em ms).
 - **Seletor de conta** no cabeçalho, com 2 ou mais contas do provedor: **Todas as
   contas** (padrão) ou uma conta (apelido, e o e-mail no menu). Vale também no
   navegador: as contas vêm na própria resposta do dashboard.
 
 Nos rankings o rótulo ocupa **uma linha**, cortada no meio quando não cabe (começo
 + fim à mostra, como no Finder do macOS), e o nome completo fica no tooltip. Os
-dados são recarregados ao reabrir a janela, com cache por arquivo no backend Rust.
+dados são recarregados ao reabrir a janela ou trocar o período.
 
 | Dashboard | Arquivos | Conta da sessão | Comando |
 |---|---|---|---|
@@ -391,9 +401,10 @@ dados são recarregados ao reabrir a janela, com cache por arquivo no backend Ru
 Observações:
 
 - **Claude**: o `stats-cache.json` (histórico consolidado antes do cleanup, que
-  apaga transcripts com mais de ~30 dias) não diz a conta, então só entra em
-  **Todas as contas**; filtrando uma conta, e nas abas Ferramentas e Projetos, vale
-  o período dos transcripts vivos (~30 dias).
+  apaga transcripts com mais de ~30 dias) não diz a conta, então é importado uma
+  vez, só para os dias **anteriores** ao transcript mais antigo, e só entra em
+  **Todas as contas** (sem projeto nem nome de ferramenta). A divisão entre
+  entrada, saída e cache desses dias segue a proporção de cada modelo no resumo.
 - **Codex**: tokens pela diferença do total acumulado dos eventos `token_count`, no
   modelo do `turn_context`; a entrada não inclui o cache (descontado do
   `input_tokens`). Ferramentas pelos `function_call`/`custom_tool_call`.
@@ -406,8 +417,11 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
 - **Geral**: `intervaloSegundos` e **Iniciar com o sistema** (autostart) — o
   autostart não fica no `config.json`, é gerenciado pelo `tauri-plugin-autostart`.
 - **Histórico**: **Gravar histórico de uso**, **Guardar por** (retenção) e **Apagar
-  histórico**, com o espaço ocupado em disco (ver "Histórico de uso"). Comandos
-  próprios (`get_historico`, `set_historico`, `limpar_historico`), fora do auto-save.
+  histórico**, com o espaço ocupado em disco (ver "Histórico de uso"); e, para as
+  **Métricas dos Dashboards**, retenção em dias (padrão 365; 0 = sem limite), espaço
+  em disco, progresso da importação e **Reimportar dos transcripts**. Comandos
+  próprios (`get_historico`, `set_historico`, `limpar_historico`,
+  `reimportar_metricas`), fora do auto-save.
 - **Envio**: **Enviar ao Loki** geral (desligado = envio pausado, a mesma pausa da tela
   Envio de dados e do tray), **Enviar tokens por projeto** (ver "Tokens por projeto"),
   `usuario` (Nome de exibição), `loki.url` e o **Enviar ao Loki** por
@@ -969,7 +983,7 @@ src/
   update.ts           # janela de novidades do OTA (delta de versoes; get_changelog/install_update)
   claude-org.ts       # escolha da org do Claude na janela de login (claude_login_orgs/claude_select_org)
   settings.ts         # configuracoes com abas e auto-save (consome get_settings/save_settings)
-  historico-config.ts # aba "Histórico" das Configuracoes (get_historico/set_historico/limpar_historico)
+  historico-config.ts # aba "Histórico" das Configuracoes (historico de uso e retencao das metricas dos dashboards)
   confirmar.ts        # dialogo de confirmacao generico (#modal-overlay)
   widget.ts           # widget da area de trabalho (consome get_widget_state)
   widget-modos.ts     # modos de exibicao do widget ("minimo", "anelduplo") e pecas das varias contas
@@ -985,9 +999,10 @@ src-tauri/
                        #  check_updates_now/check_update_status/get_pending_update/install_update/
                        #  open_update_window/get_changelog/open_external/show_app_menu)
     main.rs
-    usage_dashboard.rs # coleta as estatisticas do dashboard (Claude, arquivos locais)
-    codex_local_dashboard.rs # coleta as estatisticas do dashboard (Codex CLI, rollouts locais)
-    gemini_dashboard.rs # coleta as estatisticas do dashboard (Gemini / agy, transcripts locais)
+    metricas.rs        # metricas dos dashboards (tsink em disco): importacao em segundo plano e consulta por periodo
+    usage_dashboard.rs # le os transcripts do Claude em eventos para metricas.rs (e o stats-cache.json)
+    codex_local_dashboard.rs # le os rollouts do Codex CLI em eventos para metricas.rs
+    gemini_dashboard.rs # le os transcripts do Gemini / agy em eventos para metricas.rs
     historico.rs       # historico de uso persistente (tsink em disco): grava, consulta e retencao
     tokens_projeto.rs  # tokens por provedor + conta + pasta, lidos dos transcripts locais (envio ao Loki)
     contas.rs          # varias contas por provedor: arquivos (principal no legado, extras em contas/),

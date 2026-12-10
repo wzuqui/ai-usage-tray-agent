@@ -1,6 +1,7 @@
 // Aba "Histórico" das Configurações: liga/desliga a gravação do histórico de uso,
-// a retenção (por quantos dias guardar) e o "Apagar histórico". Usa comandos
-// próprios (`get_historico`, `set_historico`, `limpar_historico`), fora do
+// a retenção (por quantos dias guardar) e o "Apagar histórico"; e a retenção das
+// métricas dos Dashboards, com o "Reimportar". Usa comandos próprios
+// (`get_historico`, `set_historico`, `limpar_historico`, `reimportar_metricas`), fora do
 // auto-save geral do painel: reduzir a retenção e apagar pedem confirmação antes.
 import { confirmar } from "./confirmar";
 import { invoke } from "./ipc";
@@ -11,6 +12,10 @@ interface HistoricoEstado {
   bytes: number;
   maisAntigo: string | null;
   erro: string | null;
+  retencaoDashboardsDias: number;
+  bytesDashboards: number;
+  importacao: { concluida: boolean; rodando: boolean; feitos: number; total: number };
+  erroDashboards: string | null;
 }
 
 let atual: HistoricoEstado | null = null;
@@ -43,6 +48,17 @@ function preenche(e: HistoricoEstado): void {
   const erro = $("set-histErro");
   erro.hidden = !e.erro;
   erro.textContent = e.erro ?? "";
+
+  const dias = $<HTMLInputElement>("set-histDashDias");
+  if (document.activeElement !== dias) dias.value = String(e.retencaoDashboardsDias);
+  const imp = e.importacao;
+  const andamento = imp.rodando || !imp.concluida
+    ? ` · importando ${imp.total ? Math.floor((imp.feitos / imp.total) * 100) : 0}%`
+    : "";
+  $("set-histDashInfo").textContent = `Ocupa ${fmtBytes(e.bytesDashboards)} em disco${andamento}.`;
+  const erroDash = $("set-histDashErro");
+  erroDash.hidden = !e.erroDashboards;
+  erroDash.textContent = e.erroDashboards ?? "";
 }
 
 export async function loadHistoricoConfig(): Promise<void> {
@@ -53,9 +69,9 @@ export async function loadHistoricoConfig(): Promise<void> {
   }
 }
 
-async function grava(gravar: boolean, retencaoDias: number): Promise<void> {
+async function grava(gravar: boolean, retencaoDias: number, retencaoDashboardsDias?: number): Promise<void> {
   try {
-    preenche(await invoke<HistoricoEstado>("set_historico", { gravar, retencaoDias }));
+    preenche(await invoke<HistoricoEstado>("set_historico", { gravar, retencaoDias, retencaoDashboardsDias }));
   } catch (e) {
     if (atual) preenche(atual);
     $("set-histInfo").textContent = "Falha ao salvar: " + (e instanceof Error ? e.message : String(e));
@@ -90,6 +106,47 @@ export function initHistoricoConfig(): void {
       }
     }
     void grava(atual?.gravar ?? true, para);
+  });
+
+  // Métricas dos Dashboards: campo em dias, 0 = sem limite. Grava ao sair do
+  // campo (ou Enter), não a cada tecla.
+  const dashDias = $<HTMLInputElement>("set-histDashDias");
+  dashDias.addEventListener("change", async () => {
+    const de = atual?.retencaoDashboardsDias ?? 365;
+    const lido = Math.round(Number(dashDias.value));
+    if (!Number.isFinite(lido) || lido < 0 || dashDias.value.trim() === "") {
+      dashDias.value = String(de);
+      return;
+    }
+    const para = Math.min(3650, lido);
+    dashDias.value = String(para);
+    if (para === de) return;
+    if (reduz(de, para)) {
+      const ok = await confirmar({
+        titulo: "Reduzir o tempo das métricas?",
+        corpoHtml: `As métricas dos Dashboards com mais de <b>${rotuloRetencao(para)}</b> serão <b>apagadas agora</b> e não poderão ser recuperadas.`,
+        confirmar: "Reduzir e apagar",
+      });
+      if (!ok) {
+        dashDias.value = String(de);
+        return;
+      }
+    }
+    void grava(atual?.gravar ?? true, atual?.retencaoDias ?? 365, para);
+  });
+
+  $("set-histReimportar").addEventListener("click", async () => {
+    const ok = await confirmar({
+      titulo: "Reimportar as métricas?",
+      corpoHtml: "As métricas dos Dashboards são apagadas e contadas de novo dos transcripts que ainda existem na máquina. <b>O que os CLIs já apagaram (ex.: transcripts antigos do Claude) não volta.</b>",
+      confirmar: "Reimportar",
+    });
+    if (!ok) return;
+    try {
+      preenche(await invoke<HistoricoEstado>("reimportar_metricas"));
+    } catch (e) {
+      $("set-histDashInfo").textContent = "Falha ao reimportar: " + (e instanceof Error ? e.message : String(e));
+    }
   });
 
   $("set-histLimpar").addEventListener("click", async () => {
