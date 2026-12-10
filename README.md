@@ -369,11 +369,12 @@ Formulário com **abas** que cobre **todas as opções do `config.json`** (mais 
   quando o provedor está desativado. Traz ainda a **Reabertura automática de sessão**
   (`sessaoAuto`) — ver a seção abaixo.
 - **Barra de tarefas** (Windows): exibir cada provedor na barra
-  (`providers.<ia>.mostraNaTaskbarWindows`), `lado`, `deslocamento`,
-  `tamanhoFonte`, `corFonte` (com seletor de cor), `formatoReset` (tempo
-  restante ou hora/data exata) e `janelas` (quais janelas exibir). A barra mostra
-  **uma conta por provedor**: com duas, o cartão do provedor lista as contas para
-  escolher qual (padrão: a principal).
+  (`providers.<ia>.mostraNaTaskbarWindows`), `lado`, `deslocamento`, **monitores**
+  (apenas principal, todos os monitores ou telas selecionadas — salvo em
+  `contas.json`), `tamanhoFonte`, `corFonte` (com seletor de cor), `formatoReset`
+  (tempo restante ou hora/data exata) e `janelas` (quais janelas exibir). A barra
+  mostra **uma conta por provedor**: com duas, o cartão do provedor lista as
+  contas para escolher qual (padrão: a principal).
 - **Notificações**: controla os alertas nativos do sistema para resets bônus (Windows via `tauri-plugin-notification` e Linux via `notify-rust` com `SuppressSound`) — ligar/desligar geral, avisar ao receber novo reset, avisar antes de vencer (1 a 30 dias, padrão 5), lembrete final 24h antes, som configurável e botão **Testar notificação** (`testar_notificacao_reset`). As preferências e a deduplicação ficam em `contas.json` (sem alterar `config.json`).
 - **Widget**: exibe o widget da área de trabalho — aparece quando ao menos um
   provedor está marcado (`mostraClaude`/`mostraCodex` ou Gemini) — e configura o que ele
@@ -593,8 +594,12 @@ Como funciona:
 - A Microsoft removeu o suporte a *deskbands* na barra de tarefas reescrita do
   Windows 11, então o texto não é uma deskband COM clássica.
 - Em vez disso, o app cria uma pequena janela por provedor e a torna *filha* da
-  janela da barra (`Shell_TrayWnd`) via Win32 `SetParent`. O texto fica de fato
-  dentro da barra.
+  janela da barra (`Shell_TrayWnd` no monitor principal e `Shell_SecondaryTrayWnd`
+  nos monitores secundários habilitados) via Win32 `SetParent`. O texto fica de
+  fato dentro da barra, respeitando o DPI de cada monitor.
+- Por padrão aparece apenas no monitor principal; em **Configurações → Barra de
+  tarefas → Monitores** é possível exibir em **todos os monitores** ou escolher
+  telas específicas (preferência salva em `contas.json`).
 - A cor do texto é escolhida automaticamente pela cor real da barra
   (tema claro/escuro e *accent color*), para manter contraste.
 - A janela é reposicionada periodicamente e recriada sozinha se o Explorer

@@ -629,6 +629,14 @@ select {
 .horarios:empty { display: none; }
 .horario { display: inline-flex; align-items: center; gap: 7px; padding: 5px 6px 5px 11px; border: 1px solid #3a3833;
   border-radius: 999px; background: #1c1b18; font-size: 13px; color: #e8e6e1; font-variant-numeric: tabular-nums; }
+.monitores-lista { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.monitores-lista[hidden] { display: none; }
+.monitor-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid #3a3833;
+  border-radius: 9px; background: #1c1b18; font-size: 13px; color: #e8e6e1; cursor: pointer; user-select: none; }
+.monitor-chip:hover { border-color: #55524b; }
+.monitor-chip input { width: 16px; height: 16px; accent-color: #d97757; margin: 0; cursor: pointer; flex: none; }
+.monitor-chip .monitor-meta { color: #8c8880; font-size: 12px; }
+.monitor-chip.offline { opacity: .72; border-style: dashed; }
 .horario button { flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: none;
   border-radius: 50%; background: #2e2d29; color: #b8b3aa; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
 .horario button:hover { background: #5a3a30; color: #e0a890; }

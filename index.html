@@ -656,6 +656,19 @@
                     <div class="desc">Negativo desloca para a <strong>esquerda</strong>; positivo, para a <strong>direita</strong>.</div>
                   </div>
                 </div>
+                <div class="field" id="set-barraMonitoresField">
+                  <label for="set-barraMonitoresModo">Monitores</label>
+                  <div class="inline">
+                    <select id="set-barraMonitoresModo">
+                      <option value="principal">Apenas monitor principal</option>
+                      <option value="todos">Todos os monitores</option>
+                      <option value="selecionados">Escolher monitores…</option>
+                    </select>
+                    <button type="button" class="btn btn-show" id="set-barraMonitoresAtualizar" title="Detectar monitores novamente" hidden>Atualizar</button>
+                  </div>
+                  <div class="monitores-lista" id="set-barraMonitoresLista" hidden></div>
+                  <div class="desc" id="set-barraMonitoresDesc">Exibe o indicador na barra de tarefas dos monitores escolhidos (requer a barra do Windows visível neles).</div>
+                </div>
 
                 <div class="set-group">Aparência</div>
                 <div class="row">
