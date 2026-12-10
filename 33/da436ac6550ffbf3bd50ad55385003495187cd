@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_b4b1d8810b9137::t_d2985d2b039344 32-36
+README.md
+  s_b4b1d8810b9137::t_870db8078009fd 14,35,229,328-338,534,746-747,929
+index.html
+  s_b4b1d8810b9137::t_08dfc60dbceed9 17,86-93,95,97-113,115-136,140-143,145-148,150-152,154-156,158-160,162-179,182-199,203-206,208-211,213-215,217-219,221-223,225-254,258-261,263-266,268-270,272-274,276-278
+src/anima.ts
+  s_b4b1d8810b9137::t_7dcfeade2838fb 14-16
+src/codex-dashboard.ts
+  s_b4b1d8810b9137::t_7dcc19b38ddc0c 13-14
+src/conta-select.ts
+  s_b4b1d8810b9137::t_cf67ae17f6813a 19
+src/dashboard.ts
+  s_b4b1d8810b9137::t_8540aee0a57000 3-5,12,63-86,90-93,114,185,246-252,272-275,416-438,441-443,449-451,463,466,517,605-606
+src/dashboards.ts
+  s_b4b1d8810b9137::t_e967dc2d1c57a1 1-159
+src/gemini-dashboard.ts
+  s_b4b1d8810b9137::t_b1e0f61f14eb4a 17-18
+src/main.ts
+  s_b4b1d8810b9137::t_57de00cfc5c219 1,5,40,61
+src/styles.css
+  s_b4b1d8810b9137::t_5318cae4ea0ed1 227-279,342-344,1274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "33da436ac6550ffbf3bd50ad55385003495187cd",
+  "prompts": {},
+  "sessions": {
+    "s_b4b1d8810b9137": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b984663e-a8f0-4cad-8990-650d5bd11baa",
+        "model": "unknown"
+      },
+      "human_author": "Willian Luis Zuqui <willianluiszuqui@gmail.com>"
+    }
+  }
+}
